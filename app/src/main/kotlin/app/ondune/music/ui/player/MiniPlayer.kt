@@ -96,8 +96,8 @@ fun FloatingMiniPlayer(
         shape = shape,
         hazeState = hazeState,
         accentTint = atmosphere.primary,
-        blurRadius = 28.dp,
-        borderWidth = 1.dp,
+        blurRadius = 16.dp,
+        borderWidth = 0.75.dp,
         modifier = modifier
             .height(60.dp)
             .graphicsLayer { translationX = swipeOffset.value }

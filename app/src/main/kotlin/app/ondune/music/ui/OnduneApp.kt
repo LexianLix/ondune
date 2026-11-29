@@ -465,13 +465,11 @@ fun OnduneApp(
                     SettingsScreen(
                         authState = authState,
                         userSettings = userSettings,
-                        useMockData = useMockData,
                         uiPrefs = uiPrefs,
                         bottomPadding = contentBottomPadding,
                         onBack = { navController.popBackStack() },
                         onOpenAccount = { navController.navigate("account") },
                         onMessage = appViewModel::emitMessage,
-                        onSetMockDataMode = appViewModel::setMockDataMode,
                         onSetPreferredQuality = appViewModel::setPreferredQuality,
                         onSetRememberPlayback = appViewModel::setRememberPlayback,
                         onSetThemeMode = appViewModel::setThemeMode,
@@ -723,8 +721,8 @@ private fun IdleMiniCapsule(
     LiquidGlassSurface(
         shape = RoundedCornerShape(24.dp),
         hazeState = hazeState,
-        blurRadius = 28.dp,
-        borderWidth = 1.dp,
+        blurRadius = 16.dp,
+        borderWidth = 0.75.dp,
         modifier = modifier
             .height(60.dp)
             .applePressable(pressedScale = 0.97f, onClick = onClick),
@@ -765,8 +763,8 @@ private fun SplitLiquidGlassNavCapsule(
     LiquidGlassSurface(
         shape = RoundedCornerShape(24.dp),
         hazeState = hazeState,
-        blurRadius = 28.dp,
-        borderWidth = 1.dp,
+        blurRadius = 16.dp,
+        borderWidth = 0.75.dp,
         modifier = Modifier.height(60.dp),
         contentAlignment = Alignment.CenterStart,
     ) {

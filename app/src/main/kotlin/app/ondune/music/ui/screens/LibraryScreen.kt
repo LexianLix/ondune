@@ -212,11 +212,7 @@ fun LibraryScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = when {
-                                    signedIn != null && !useMockData -> "QQ 音乐 · 账号已同步"
-                                    useMockData -> "演示曲库模式 · 点此登录"
-                                    else -> "支持手机号 / QQ / 微信扫码"
-                                },
+                                text = if (signedIn != null) "QQ 音乐 · 账号已同步" else "未登录 · 点击登录同步歌单与喜欢",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = palette.textSecondary,
                                 maxLines = 1,

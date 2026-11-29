@@ -517,13 +517,11 @@ fun AccountScreen(
 fun SettingsScreen(
     authState: AuthState,
     userSettings: UserSettings,
-    useMockData: Boolean,
     uiPrefs: UiPreferencesState,
     bottomPadding: Dp,
     onBack: () -> Unit,
     onOpenAccount: () -> Unit,
     onMessage: (String) -> Unit,
-    onSetMockDataMode: (MockDataMode) -> Unit,
     onSetPreferredQuality: (AudioQuality) -> Unit,
     onSetRememberPlayback: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
@@ -661,32 +659,6 @@ fun SettingsScreen(
                         onCheckedChange = onSetRememberPlayback,
                         colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
                     )
-                }
-
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
-                Spacer(Modifier.height(14.dp))
-
-                SettingsRowHeader(
-                    icon = Icons.Rounded.CloudQueue,
-                    iconBg = Color(0xFFA78BFA),
-                    title = "曲库数据源",
-                    subtitle = if (useMockData) "内置演示曲库（含 30 首模拟曲目）" else "已连接真实 QQ 音乐接口",
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf(
-                        MockDataMode.AUTO to "自动",
-                        MockDataMode.ENABLED to "演示曲库",
-                        MockDataMode.DISABLED to "真实接口",
-                    ).forEach { (mode, label) ->
-                        SettingsSegmentChip(
-                            label = label,
-                            selected = userSettings.mockDataMode == mode,
-                            onClick = { onSetMockDataMode(mode) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
                 }
             }
         }
@@ -884,7 +856,7 @@ fun SettingsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "Ondune · 音潋  v0.4.0-alpha.1",
+                        text = "Ondune · 音潋  v0.4.0-alpha.2",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = palette.textPrimary,
                     )

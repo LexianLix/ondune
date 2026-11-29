@@ -15,13 +15,9 @@ internal class RoomSettings @Inject constructor(
     @AppScope scope: CoroutineScope,
 ) : SettingsRepository {
     override val settings = dao.settings().map { it?.settings() ?: UserSettings() }.distinctUntilChanged()
-    override val useMockData = combine(settings, auth.state) { preferences, state ->
-        when (preferences.mockDataMode) {
-            MockDataMode.AUTO -> state !is AuthState.SignedIn
-            MockDataMode.ENABLED -> true
-            MockDataMode.DISABLED -> false
-        }
-    }.stateIn(scope, SharingStarted.Eagerly, true)
+    override val useMockData = settings.map { preferences ->
+        preferences.mockDataMode == MockDataMode.ENABLED
+    }.stateIn(scope, SharingStarted.Eagerly, false)
 
     override suspend fun setMockDataMode(mode: MockDataMode) = change { copy(mockMode = mode.name) }
     override suspend fun setPreferredQuality(quality: AudioQuality) = change { copy(quality = quality.name) }
