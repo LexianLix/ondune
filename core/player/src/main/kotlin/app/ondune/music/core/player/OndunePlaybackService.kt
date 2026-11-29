@@ -1,7 +1,9 @@
 package app.ondune.music.core.player
 
 import android.app.PendingIntent
+import androidx.annotation.OptIn
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import dagger.Binds
@@ -12,6 +14,7 @@ import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
 
 @AndroidEntryPoint
+@OptIn(UnstableApi::class)
 class OndunePlaybackService : MediaSessionService() {
     @Inject internal lateinit var controller: MediaPlayer
     private lateinit var session: MediaSession
