@@ -50,7 +50,7 @@ internal class EncryptedDownloads @Inject constructor(
     override suspend fun enqueue(song: Song, quality: AudioQuality): String {
         ready.join()
         val owner = owner()
-        if (settings.useMockData.value || quality !in setOf(AudioQuality.SQ_FLAC, AudioQuality.MASTER)) {
+        if (settings.useMockData.value || quality !in ENCRYPTED_QUALITIES) {
             fail(FailureKind.UNAVAILABLE, "当前曲目或音质没有可保存的加密缓存")
         }
         val id = media.id(owner, song.mid, quality)
@@ -157,5 +157,6 @@ internal class EncryptedDownloads @Inject constructor(
 
     private companion object {
         const val MAX_BYTES = 128L * 1024 * 1024
+        val ENCRYPTED_QUALITIES = setOf(AudioQuality.HQ_320, AudioQuality.SQ_FLAC, AudioQuality.MASTER)
     }
 }

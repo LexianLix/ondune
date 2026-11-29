@@ -95,10 +95,10 @@ internal class MediaPlayer @Inject constructor(
             }
         }
         scope.launch {
-            var persistedAt = 0L
-            while (isActive) {
-                val active = queueContext != null
-                if (active) {
+            state.map { it.isPlaying || it.sleepRemainingMs != null }.distinctUntilChanged().collectLatest { active ->
+                if (!active) return@collectLatest
+                var persistedAt = SystemClock.elapsedRealtime()
+                while (isActive) {
                     val now = SystemClock.elapsedRealtime()
                     if (deadline?.let { now >= it } == true) {
                         deadline = null
@@ -116,8 +116,8 @@ internal class MediaPlayer @Inject constructor(
                     if (deadline != null && state.value.sleepRemainingMs?.div(1000) != remaining()?.div(1000)) {
                         publish()
                     }
+                    delay(if (engine.isPlaying) 33L else 250L)
                 }
-                delay(if (active && engine.isPlaying) 33L else 250L)
             }
         }
         scope.launch {
@@ -185,11 +185,14 @@ internal class MediaPlayer @Inject constructor(
         val index = engine.currentMediaItemIndex + 1
         engine.addMediaSource(index.coerceIn(0, engine.mediaItemCount), source(song, mock))
         if (engine.shuffleModeEnabled) {
-            // Media3 defaults to placing a newly inserted item randomly in its shuffle order.
-            val tracks = engine.mediaItemCount
+            // Remove the randomly inserted item, then preserve Media3's order around the current track.
+            val timeline = engine.currentTimeline
             val current = engine.currentMediaItemIndex
-            val order = (listOf(current, index) + (0 until tracks).filter { it != current && it != index }.shuffled()).toIntArray()
-            engine.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(order, SystemClock.elapsedRealtime()))
+            val order = generateSequence(timeline.getFirstWindowIndex(true).takeUnless { it == C.INDEX_UNSET }) { previous ->
+                timeline.getNextWindowIndex(previous, Player.REPEAT_MODE_OFF, true).takeUnless { it == C.INDEX_UNSET }
+            }.filter { it != index }.toMutableList()
+            order.add(order.indexOf(current) + 1, index)
+            engine.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(order.toIntArray(), SystemClock.elapsedRealtime()))
         }
     }
 

@@ -7,6 +7,7 @@ import app.ondune.music.core.model.LyricLine
 import app.ondune.music.core.model.LyricWord
 import java.io.IOException
 import java.util.Base64
+import kotlin.math.abs
 
 object Lyrics {
     private val qrcLine = Regex("""^\[(\d{1,10}),(\d{1,10})](.*)$""")
@@ -20,14 +21,24 @@ object Lyrics {
 
     fun decode(primary: String?, fallback: String?, translation: String?, romanization: String?): LyricData {
         val original = parseField(primary).ifEmpty { parseField(fallback) }
-        val translated = parseField(translation).associateBy { it.startMs }
-        val romanized = parseField(romanization).associateBy { it.startMs }
+        val translated = parseField(translation)
+        val romanized = parseField(romanization)
         return LyricData(original.map { line ->
             line.copy(
-                translation = translated[line.startMs]?.text,
-                romanization = romanized[line.startMs]?.text,
+                translation = translated.closestTo(line.startMs),
+                romanization = romanized.closestTo(line.startMs),
             )
         })
+    }
+
+    private fun List<LyricLine>.closestTo(start: Long): String? {
+        val match = binarySearchBy(start) { it.startMs }
+        if (match >= 0) return this[match].text
+        val after = -match - 1
+        return listOfNotNull(getOrNull(after - 1), getOrNull(after))
+            .minByOrNull { abs(it.startMs - start) }
+            ?.takeIf { abs(it.startMs - start) <= 250 }
+            ?.text
     }
 
     private fun parseField(encoded: String?): List<LyricLine> {

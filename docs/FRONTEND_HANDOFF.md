@@ -2,7 +2,7 @@
 
 ## Android 工程
 
-应用 ID 为 `app.ondune.music`，`compileSdk = 35`、`targetSdk = 35`、`minSdk = 31`。使用 JDK 17、Gradle Wrapper 和 Version Catalog。Compose 使用与 SDK 35 兼容的稳定 BOM。Activity 已调用 `enableEdgeToEdge()`。前端可在 `:app` 建立主题、图形和导航。AGSL 入口需在 API 33 以上启用，API 31–32 可使用 RenderEffect 或普通背景。
+应用 ID 为 `app.ondune.music`，`compileSdk = 35`、`targetSdk = 35`、`minSdk = 31`。使用 JDK 17、Gradle Wrapper 和 Version Catalog。Compose 使用与 SDK 35 兼容的稳定 BOM `2026.06.01`。Activity 已调用 `enableEdgeToEdge()`。前端可在 `:app` 建立主题、图形和导航。AGSL 入口需在 API 33 以上启用，API 31–32 可使用 RenderEffect 或普通背景。
 
 通过 `@HiltViewModel` 和构造函数注入。直接使用 `app.ondune.music.core.model` 的数据类、`app.ondune.music.core.data` 的 Repository 接口和 `app.ondune.music.core.player.PlayerController`。播放页用 `collectAsStateWithLifecycle()` 收集状态。数据类中的集合按只读快照消费。所有分页从第 1 页开始，页大小 1–100，继续页由 `nextPage` 提供。网络失败由 `OnduneException.kind` 分类。取消协程可以取消尚未完成的 HTTP 请求。
 
@@ -14,7 +14,7 @@
 | `SearchRepository` | `hotKeywords`、`suggestions`、`search`。已定义单曲、专辑、歌手、歌单和歌词类型 |
 | `LibraryRepository` | `recentPlays`、`likedSongs`、`setLiked`、`ownPlaylists`、`collectedPlaylists`、`collectedAlbums`、`followedArtists`、`createPlaylist`、`deletePlaylist`、`addToPlaylist`、`removeFromPlaylist`、`setPlaylistCollected` |
 | `SongDetailRepository` | `lyrics`、`comments`、`lyricOffsetMs`、`setLyricOffsetMs`。偏移保存至 Room，范围 ±5000 ms |
-| `DownloadRepository` | `tasks`、`enqueue`、`remove`。目前接收供应商授权的密文 FLAC 和母带流 |
+| `DownloadRepository` | `tasks`、`enqueue`、`remove`。接收供应商授权的密文 320 kbps Ogg、FLAC 和母带流 |
 | `SettingsRepository` | `settings`、`useMockData`、`setMockDataMode`、`setPreferredQuality`、`setRememberPlayback` |
 | `PlayerController` | `state`、`positionMs`、`playQueue`、`play`、`pause`、`seekTo`、`skipNext`、`skipPrevious`、`playNext`、`moveQueueItem`、`removeQueueItem`、`setRepeat`、`setShuffle`、`setQuality`、`setSpeed`、`equalizerPresets`、`setEqualizerPreset`、`setSleepTimer` |
 
@@ -41,11 +41,14 @@ Cookie 导入只接受本人账号主动提供的 `uin` / `qqmusic_uin` / `music
 
 密钥只在接到授权的播放请求期间用于解密当前读取区间。缓存存放在应用私有目录，文件仅为 CDN 密文。缓存命中仍需要当前账号在线取到该曲目的播放授权与密钥。断网时可用模拟数据，QQ 音乐缓存的断网离线授权尚未接入。
 
+匿名探测已确认普通音频 CDN 返回 HTTP 206。QQ 音乐匿名歌单搜索未返回可用列表，AG1 网关拒绝了匿名样例。两条路径都需要账号联调。
+
 ## 编译、测试和签名
 
 ```sh
 ./gradlew assembleDebug test lintDebug
 ./gradlew assembleRelease
+./gradlew :app:connectedDebugAndroidTest
 ```
 
 核心单测检查 zzcSign 签名向量、AG1 AES-GCM、QRC 解密及 LRC 降级、QMC2 Map/RC4 跨块 seek 和 EKey 解包。实体账号验收需覆盖扫码确认和过期、资料库读写、有效和无权音质、通知与耳机控制。Android 35 及以上可用于目标 SDK 行为验证。

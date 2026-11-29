@@ -194,7 +194,7 @@ internal class RemoteCatalog @Inject constructor(
             items = group?.array("list").objects()
             next = items.page(page, pageSize, group?.long("totalnum")).nextPage
         } else {
-            val data = call("music.search.SearchCgiService", "DoSearchForQQMusicDesktop") {
+            val queryFields = buildJsonObject {
                 put("query", query.take(200))
                 put("search_type", 3)
                 put("num_per_page", pageSize)
@@ -203,9 +203,16 @@ internal class RemoteCatalog @Inject constructor(
                 put("grp", 1)
                 put("remoteplace", "txt.yqq.top")
             }
+            val data = if (account.state.value is AuthState.SignedIn) account.authorized { session ->
+                gateway.call("music.search.SearchCgiService", "DoSearchForQQMusicDesktop", queryFields, session)
+            } else gateway.call("music.search.SearchCgiService", "DoSearchForQQMusicDesktop", queryFields)
             val body = data.obj("body") ?: invalidResponse()
             items = (body.obj(bucket)?.array("list") ?: body.array(bucket, "item_$bucket")).objects()
-            next = data.obj("meta")?.long("nextpage")?.toInt()?.takeIf { it > page }
+            val meta = data.obj("meta")
+            if (page == 1 && items.isEmpty() && (meta?.long("estimate_sum") ?: 0) > 0 && meta?.long("sum") == 0L) {
+                fail(FailureKind.UNAVAILABLE, "QQ 音乐暂未返回歌单搜索结果")
+            }
+            next = meta?.long("nextpage")?.toInt()?.takeIf { it > page }
                 ?: (page + 1).takeIf { items.size >= pageSize }
         }
         return SearchResult(type, page, next,
