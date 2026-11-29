@@ -38,7 +38,7 @@ class PlaybackSmokeTest {
     @Inject lateinit var details: SongDetailRepository
     @Inject lateinit var controller: PlayerController
 
-    @Test fun bundledMockTracksUseTheNormalMedia3QueueAndPositionFlow() = runBlocking {
+    @Test fun bundledMockTracksUseTheNormalMedia3QueueAndPositionFlow(): Unit = runBlocking {
         hilt.inject()
         ActivityScenario.launch(MainActivity::class.java).use {
             val before = settings.settings.first()
