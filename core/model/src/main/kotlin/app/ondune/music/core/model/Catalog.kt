@@ -1,0 +1,78 @@
+package app.ondune.music.core.model
+
+import kotlinx.serialization.Serializable
+
+enum class AudioQuality { STANDARD_128, HQ_320, SQ_FLAC, HIRES, MASTER }
+enum class VipType { NONE, VIP, PURCHASE, UNKNOWN }
+enum class SearchType { SONG, ALBUM, ARTIST, PLAYLIST, LYRIC }
+enum class Shelf { DAILY, RADAR, FEATURED, NEW_SONGS, NEW_ALBUMS, CHARTS }
+
+@Serializable
+data class Artist(val mid: String, val name: String, val coverUrl: String? = null)
+@Serializable
+data class Album(
+    val mid: String,
+    val title: String,
+    val artists: List<Artist> = emptyList(),
+    val coverUrl: String? = null,
+)
+@Serializable
+data class Song(
+    val mid: String,
+    val id: Long,
+    val title: String,
+    val subtitle: String = "",
+    val artists: List<Artist> = emptyList(),
+    val album: Album? = null,
+    val coverUrl: String? = album?.coverUrl,
+    val durationMs: Long = 0,
+    val availableQualities: Set<AudioQuality> = setOf(AudioQuality.STANDARD_128),
+    val isLiked: Boolean = false,
+    val vipType: VipType = VipType.UNKNOWN,
+    val mediaMid: String = mid,
+    val sourceType: Int = 0,
+)
+data class Playlist(
+    val id: String,
+    val title: String,
+    val coverUrl: String? = null,
+    val description: String = "",
+    val trackCount: Int = 0,
+    val isOwned: Boolean = false,
+    val isCollected: Boolean = false,
+    val directoryId: Long? = null,
+)
+data class UserProfile(val id: String, val name: String, val avatarUrl: String? = null)
+data class Comment(
+    val id: String,
+    val author: UserProfile,
+    val text: String,
+    val publishedAtMs: Long,
+    val likeCount: Int = 0,
+)
+data class SearchSuggestion(val text: String, val type: SearchType? = null)
+data class Page<T>(val items: List<T>, val nextPage: Int? = null)
+data class SearchResult(
+    val type: SearchType,
+    val page: Int,
+    val nextPage: Int? = null,
+    val songs: List<Song> = emptyList(),
+    val albums: List<Album> = emptyList(),
+    val artists: List<Artist> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val lyricHits: List<LyricHit> = emptyList(),
+)
+data class LyricHit(val song: Song, val excerpt: String)
+data class Chart(val id: String, val title: String, val coverUrl: String? = null)
+data class ArtistDetails(val artist: Artist, val songs: List<Song>, val albums: List<Album>)
+data class PlaylistCategory(val id: String, val title: String)
+
+data class HomeFeed(
+    val daily: List<Song> = emptyList(),
+    val radar: List<Song> = emptyList(),
+    val featured: List<Playlist> = emptyList(),
+    val newSongs: List<Song> = emptyList(),
+    val newAlbums: List<Album> = emptyList(),
+    val charts: List<Chart> = emptyList(),
+    val unavailable: Set<Shelf> = emptySet(),
+)

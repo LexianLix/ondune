@@ -1,0 +1,74 @@
+package app.ondune.music.core.data
+
+import app.ondune.music.core.model.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+
+interface AuthRepository {
+    val state: StateFlow<AuthState>
+    suspend fun beginQrLogin(provider: LoginProvider): QrLoginSession
+    suspend fun pollQrLogin(sessionId: String): QrLoginSession
+    suspend fun cancelQrLogin(sessionId: String)
+    suspend fun importCookie(cookie: String): UserProfile
+    suspend fun refresh(): UserProfile
+    suspend fun signOut()
+}
+
+interface HomeRepository {
+    suspend fun home(): HomeFeed
+}
+
+interface BrowseRepository {
+    suspend fun charts(): List<Chart>
+    suspend fun chartSongs(id: String, page: Int = 1, pageSize: Int = 30): Page<Song>
+    suspend fun newSongs(page: Int = 1, pageSize: Int = 30): Page<Song>
+    suspend fun newAlbums(page: Int = 1, pageSize: Int = 30): Page<Album>
+    suspend fun playlistCategories(): List<PlaylistCategory>
+    suspend fun playlists(categoryId: String, page: Int = 1, pageSize: Int = 30): Page<Playlist>
+    suspend fun playlistSongs(id: String, page: Int = 1, pageSize: Int = 30): Page<Song>
+    suspend fun albumSongs(mid: String, page: Int = 1, pageSize: Int = 30): Page<Song>
+    suspend fun popularArtists(page: Int = 1, pageSize: Int = 30): Page<Artist>
+    suspend fun artist(mid: String): ArtistDetails
+}
+
+interface SearchRepository {
+    suspend fun hotKeywords(): List<SearchSuggestion>
+    suspend fun suggestions(query: String): List<SearchSuggestion>
+    suspend fun search(query: String, type: SearchType, page: Int = 1, pageSize: Int = 30): SearchResult
+}
+
+interface LibraryRepository {
+    val recentPlays: Flow<List<RecentPlay>>
+    suspend fun likedSongs(page: Int = 1, pageSize: Int = 30): Page<Song>
+    suspend fun setLiked(song: Song, liked: Boolean)
+    suspend fun ownPlaylists(page: Int = 1, pageSize: Int = 30): Page<Playlist>
+    suspend fun collectedPlaylists(page: Int = 1, pageSize: Int = 30): Page<Playlist>
+    suspend fun collectedAlbums(page: Int = 1, pageSize: Int = 30): Page<Album>
+    suspend fun followedArtists(page: Int = 1, pageSize: Int = 30): Page<Artist>
+    suspend fun createPlaylist(title: String): Playlist
+    suspend fun deletePlaylist(id: String)
+    suspend fun addToPlaylist(id: String, songs: List<Song>)
+    suspend fun removeFromPlaylist(id: String, songs: List<Song>)
+    suspend fun setPlaylistCollected(id: String, collected: Boolean)
+}
+
+interface SongDetailRepository {
+    suspend fun lyrics(song: Song): LyricData
+    suspend fun comments(song: Song, page: Int = 1, pageSize: Int = 30): Page<Comment>
+    fun lyricOffsetMs(songMid: String): Flow<Long>
+    suspend fun setLyricOffsetMs(songMid: String, offsetMs: Long)
+}
+
+interface DownloadRepository {
+    val tasks: Flow<List<DownloadTask>>
+    suspend fun enqueue(song: Song, quality: AudioQuality): String
+    suspend fun remove(taskId: String)
+}
+
+interface SettingsRepository {
+    val settings: Flow<UserSettings>
+    val useMockData: StateFlow<Boolean>
+    suspend fun setMockDataMode(mode: MockDataMode)
+    suspend fun setPreferredQuality(quality: AudioQuality)
+    suspend fun setRememberPlayback(enabled: Boolean)
+}

@@ -1,0 +1,30 @@
+package app.ondune.music.core.player
+
+import app.ondune.music.core.model.AudioQuality
+import app.ondune.music.core.model.PlaybackState
+import app.ondune.music.core.model.RepeatMode
+import app.ondune.music.core.model.Song
+import kotlinx.coroutines.flow.StateFlow
+
+data class EqualizerPreset(val id: Int, val name: String)
+
+interface PlayerController {
+    val state: StateFlow<PlaybackState>
+    val positionMs: StateFlow<Long>
+    suspend fun playQueue(songs: List<Song>, startIndex: Int = 0, resume: Boolean = true)
+    suspend fun play()
+    suspend fun pause()
+    suspend fun seekTo(positionMs: Long)
+    suspend fun skipNext()
+    suspend fun skipPrevious()
+    suspend fun playNext(song: Song)
+    suspend fun moveQueueItem(from: Int, to: Int)
+    suspend fun removeQueueItem(index: Int)
+    suspend fun setRepeat(mode: RepeatMode)
+    suspend fun setShuffle(enabled: Boolean)
+    suspend fun setQuality(quality: AudioQuality)
+    suspend fun setSpeed(speed: Float)
+    suspend fun equalizerPresets(): List<EqualizerPreset>
+    suspend fun setEqualizerPreset(id: Int?)
+    suspend fun setSleepTimer(durationMs: Long?)
+}

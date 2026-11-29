@@ -1,0 +1,37 @@
+package app.ondune.music.core.model
+
+data class LyricData(val lines: List<LyricLine>, val isWordByWord: Boolean = lines.any { it.isWordByWord })
+data class LyricLine(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val words: List<LyricWord> = emptyList(),
+    val translation: String? = null,
+    val romanization: String? = null,
+    val isWordByWord: Boolean = words.isNotEmpty(),
+)
+data class LyricWord(val text: String, val startMs: Long, val endMs: Long)
+
+enum class RepeatMode { OFF, ONE, ALL }
+
+data class PlaybackState(
+    val song: Song? = null,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val queue: List<Song> = emptyList(),
+    val queueIndex: Int = -1,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val shuffle: Boolean = false,
+    val quality: AudioQuality = AudioQuality.STANDARD_128,
+    val speed: Float = 1f,
+    val sleepRemainingMs: Long? = null,
+    val equalizerPreset: Int? = null,
+    val error: PlaybackFailure? = null,
+)
+
+data class PlaybackFailure(val kind: FailureKind, val detail: String)
+enum class FailureKind { NETWORK, SIGN_IN_REQUIRED, SESSION_EXPIRED, FORBIDDEN, UNAVAILABLE, INVALID_RESPONSE, DEVICE }
+
+class OnduneException(val kind: FailureKind, message: String) : Exception(message)
