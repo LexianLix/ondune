@@ -28,6 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.palette.graphics.Palette
 import app.ondune.music.ui.theme.MotionQuality
 import coil3.ImageLoader
@@ -36,6 +39,7 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.util.Collections
 import kotlin.math.cos
@@ -43,10 +47,10 @@ import kotlin.math.sin
 
 @Immutable
 data class ArtworkAtmosphere(
-    val primary: Color = Color(0xFF9F1D48),
-    val secondary: Color = Color(0xFF2B1C54),
-    val tertiary: Color = Color(0xFF193556),
-    val accent: Color = Color(0xFFE0526F),
+    val primary: Color = Color(0xFF285E7A),
+    val secondary: Color = Color(0xFF14243A),
+    val tertiary: Color = Color(0xFF45306B),
+    val accent: Color = Color(0xFF4E8CA6),
 )
 
 private val atmosphereCache: MutableMap<String, ArtworkAtmosphere> = Collections.synchronizedMap(
@@ -55,19 +59,19 @@ private val atmosphereCache: MutableMap<String, ArtworkAtmosphere> = Collections
     }
 )
 
-private fun Color.adjustForBackdrop(targetLuminanceMax: Float = 0.34f, targetLuminanceMin: Float = 0.08f): Color {
+private fun Color.tuneForLiquidBackdrop(maxLum: Float, minLum: Float): Color {
     val lum = luminance()
     return when {
-        lum > targetLuminanceMax -> Color(
-            red = (red * 0.62f).coerceIn(0f, 1f),
-            green = (green * 0.62f).coerceIn(0f, 1f),
-            blue = (blue * 0.62f).coerceIn(0f, 1f),
+        lum > maxLum -> Color(
+            red = (red * 0.66f).coerceIn(0f, 1f),
+            green = (green * 0.66f).coerceIn(0f, 1f),
+            blue = (blue * 0.66f).coerceIn(0f, 1f),
             alpha = 1f,
         )
-        lum < targetLuminanceMin -> Color(
-            red = (red + 0.12f).coerceIn(0f, 1f),
-            green = (green + 0.10f).coerceIn(0f, 1f),
-            blue = (blue + 0.16f).coerceIn(0f, 1f),
+        lum < minLum -> Color(
+            red = (red + 0.14f).coerceIn(0f, 1f),
+            green = (green + 0.13f).coerceIn(0f, 1f),
+            blue = (blue + 0.18f).coerceIn(0f, 1f),
             alpha = 1f,
         )
         else -> this
@@ -82,12 +86,12 @@ private suspend fun extractAtmosphere(context: Context, coverUrl: String?): Artw
             val loader = ImageLoader(context)
             val request = ImageRequest.Builder(context)
                 .data(coverUrl)
-                .size(128)
+                .size(160)
                 .allowHardware(false)
                 .build()
             val result = loader.execute(request) as? SuccessResult ?: return@runCatching ArtworkAtmosphere()
             val bitmap: Bitmap = result.image.toBitmap()
-            val palette = Palette.from(bitmap).maximumColorCount(12).generate()
+            val palette = Palette.from(bitmap).maximumColorCount(16).generate()
             val vibrant = palette.vibrantSwatch?.rgb?.let(::Color)
             val darkVibrant = palette.darkVibrantSwatch?.rgb?.let(::Color)
             val muted = palette.mutedSwatch?.rgb?.let(::Color)
@@ -95,10 +99,10 @@ private suspend fun extractAtmosphere(context: Context, coverUrl: String?): Artw
             val lightVibrant = palette.lightVibrantSwatch?.rgb?.let(::Color)
             val dominant = palette.dominantSwatch?.rgb?.let(::Color)
 
-            val c1 = (darkVibrant ?: vibrant ?: dominant ?: Color(0xFF8C1D40)).adjustForBackdrop(0.36f, 0.10f)
-            val c2 = (darkMuted ?: muted ?: Color(0xFF1F163C)).adjustForBackdrop(0.24f, 0.06f)
-            val c3 = (vibrant ?: lightVibrant ?: dominant ?: Color(0xFF28436A)).adjustForBackdrop(0.40f, 0.11f)
-            val c4 = (lightVibrant ?: vibrant ?: Color(0xFFE14E6E)).adjustForBackdrop(0.48f, 0.16f)
+            val c1 = (vibrant ?: darkVibrant ?: dominant ?: Color(0xFF285E7A)).tuneForLiquidBackdrop(0.46f, 0.14f)
+            val c2 = (darkMuted ?: darkVibrant ?: Color(0xFF132033)).tuneForLiquidBackdrop(0.26f, 0.07f)
+            val c3 = (muted ?: dominant ?: Color(0xFF344C6E)).tuneForLiquidBackdrop(0.42f, 0.12f)
+            val c4 = (lightVibrant ?: vibrant ?: dominant ?: Color(0xFF5D92B0)).tuneForLiquidBackdrop(0.56f, 0.18f)
 
             ArtworkAtmosphere(c1, c2, c3, c4).also { atmosphereCache[coverUrl] = it }
         }.getOrElse { ArtworkAtmosphere() }
@@ -115,7 +119,7 @@ fun rememberArtworkAtmosphere(coverUrl: String?): State<ArtworkAtmosphere> {
     return state
 }
 
-private const val FLUID_AURORA_AGSL = """
+private const val HYPER_FLUID_AGSL = """
 uniform float2 uResolution;
 uniform float uTime;
 uniform half4 uColor1;
@@ -131,33 +135,46 @@ float hash21(float2 p) {
 
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / max(uResolution, float2(1.0, 1.0));
-    float t = uTime * 0.24;
+    float t = uTime * 0.28;
 
-    // Gentle organic domain warp reminiscent of Apple Music liquid mesh
-    float2 p = uv;
-    p.x += 0.14 * sin(uv.y * 3.1 + t * 1.15) + 0.08 * cos(uv.x * 2.4 - t * 0.72);
-    p.y += 0.14 * cos(uv.x * 2.9 - t * 0.95) + 0.08 * sin(uv.y * 2.7 + t * 0.85);
+    // Two-pass silky domain warp reminiscent of NeriPlayer HyperBackground & Apple Music Mesh
+    float2 q = float2(
+        sin(uv.y * 3.2 + t * 1.1) + cos(uv.x * 2.3 - t * 0.7),
+        cos(uv.x * 3.0 - t * 0.9) + sin(uv.y * 2.5 + t * 0.8)
+    ) * 0.11;
+    float2 p = uv + q;
+    p += float2(
+        sin(p.y * 4.1 - t * 0.65),
+        cos(p.x * 3.7 + t * 0.75)
+    ) * 0.055;
 
-    float2 c1Pos = float2(0.26 + 0.22 * sin(t * 0.9), 0.24 + 0.18 * cos(t * 0.75));
-    float2 c2Pos = float2(0.76 + 0.18 * cos(t * 0.82), 0.78 + 0.16 * sin(t * 0.68));
-    float2 c3Pos = float2(0.78 + 0.20 * sin(t * 0.63 + 1.4), 0.28 + 0.22 * cos(t * 0.92));
-    float2 c4Pos = float2(0.24 + 0.22 * cos(t * 0.71 + 2.1), 0.76 + 0.18 * sin(t * 0.84));
+    float2 c1 = float2(0.24 + 0.24 * sin(t * 0.85), 0.22 + 0.20 * cos(t * 0.72));
+    float2 c2 = float2(0.78 + 0.18 * cos(t * 0.78), 0.82 + 0.16 * sin(t * 0.66));
+    float2 c3 = float2(0.80 + 0.22 * sin(t * 0.58 + 1.5), 0.26 + 0.22 * cos(t * 0.88));
+    float2 c4 = float2(0.22 + 0.22 * cos(t * 0.69 + 2.3), 0.74 + 0.20 * sin(t * 0.80));
+    float2 c5 = float2(0.50 + 0.24 * sin(t * 0.52 + 0.8), 0.48 + 0.22 * cos(t * 0.62 + 1.1));
 
-    float w1 = exp(-3.0 * dot(p - c1Pos, p - c1Pos));
-    float w2 = exp(-2.7 * dot(p - c2Pos, p - c2Pos));
-    float w3 = exp(-3.1 * dot(p - c3Pos, p - c3Pos));
-    float w4 = exp(-3.3 * dot(p - c4Pos, p - c4Pos));
-    float sum = w1 + w2 + w3 + w4 + 0.001;
+    float w1 = exp(-2.8 * dot(p - c1, p - c1));
+    float w2 = exp(-2.5 * dot(p - c2, p - c2));
+    float w3 = exp(-3.0 * dot(p - c3, p - c3));
+    float w4 = exp(-3.1 * dot(p - c4, p - c4));
+    float w5 = exp(-3.6 * dot(p - c5, p - c5)) * 0.72;
+    float sum = w1 + w2 + w3 + w4 + w5 + 0.001;
 
-    half3 col = (uColor1.rgb * half(w1) + uColor2.rgb * half(w2) + uColor3.rgb * half(w3) + uColor4.rgb * half(w4)) / half(sum);
+    half3 mix5 = mix(uColor1.rgb, uColor4.rgb, half(0.5 + 0.5 * sin(t * 0.6)));
+    half3 col = (uColor1.rgb * half(w1) + uColor2.rgb * half(w2) + uColor3.rgb * half(w3) + uColor4.rgb * half(w4) + mix5 * half(w5)) / half(sum);
 
-    // Subtle deep velvet depth gradient for crisp white text legibility
-    float vignette = smoothstep(1.35, 0.15, length((uv - 0.5) * float2(1.0, 0.85)));
-    col *= half(0.56 + 0.44 * vignette);
+    // Subtle luminous silk sheen fold
+    float fold = 0.5 + 0.5 * sin((p.x + p.y) * 5.2 - t * 0.9);
+    col += uColor4.rgb * half(fold * 0.075);
 
-    // Subtle dithering to eliminate OLED banding
-    float grain = (hash21(fragCoord + fract(uTime) * 17.0) - 0.5) * 0.014;
-    col = clamp(col + half3(grain), half3(0.03), half3(0.88));
+    // Gentle edge vignette for serene white typography legibility
+    float vig = smoothstep(1.38, 0.12, length((uv - 0.5) * float2(1.0, 0.88)));
+    col *= half(0.62 + 0.38 * vig);
+
+    // Anti-banding dither for OLED
+    float grain = (hash21(fragCoord + fract(uTime) * 19.0) - 0.5) * 0.014;
+    col = clamp(col + half3(grain), half3(0.04), half3(0.90));
     return half4(col, 1.0);
 }
 """
@@ -169,25 +186,27 @@ fun FluidAuroraBackground(
     motionQuality: MotionQuality,
     modifier: Modifier = Modifier,
 ) {
-    val c1 by animateColorAsState(atmosphere.primary, tween(950), label = "auroraC1")
-    val c2 by animateColorAsState(atmosphere.secondary, tween(950), label = "auroraC2")
-    val c3 by animateColorAsState(atmosphere.tertiary, tween(950), label = "auroraC3")
-    val c4 by animateColorAsState(atmosphere.accent, tween(950), label = "auroraC4")
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val c1 by animateColorAsState(atmosphere.primary, tween(850), label = "auroraC1")
+    val c2 by animateColorAsState(atmosphere.secondary, tween(850), label = "auroraC2")
+    val c3 by animateColorAsState(atmosphere.tertiary, tween(850), label = "auroraC3")
+    val c4 by animateColorAsState(atmosphere.accent, tween(850), label = "auroraC4")
 
     var time by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying, motionQuality) {
+    LaunchedEffect(lifecycleOwner, isPlaying, motionQuality) {
         val speed = when {
-            motionQuality == MotionQuality.BALANCED && !isPlaying -> 0.12f
-            motionQuality == MotionQuality.BALANCED -> 0.45f
-            isPlaying -> 1.0f
-            else -> 0.30f
+            motionQuality == MotionQuality.BALANCED && !isPlaying -> 0.15f
+            motionQuality == MotionQuality.BALANCED -> 0.55f
+            isPlaying -> 1.15f
+            else -> 0.36f
         }
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { frameTime ->
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var lastNanos = 0L
+            while (isActive) {
+                val frameTime = withFrameNanos { it }
                 if (lastNanos != 0L) {
-                    val deltaSec = ((frameTime - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
-                    time += deltaSec * speed
+                    val dt = ((frameTime - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+                    time += dt * speed
                 }
                 lastNanos = frameTime
             }
@@ -211,7 +230,7 @@ private fun AgslFluidMeshCanvas(
     time: Float,
     modifier: Modifier,
 ) {
-    val shader = remember { RuntimeShader(FLUID_AURORA_AGSL) }
+    val shader = remember { RuntimeShader(HYPER_FLUID_AGSL) }
     val brush = remember(shader) { ShaderBrush(shader) }
     Canvas(modifier = modifier.fillMaxSize()) {
         shader.setFloatUniform("uResolution", size.width, size.height)
@@ -233,26 +252,26 @@ private fun FallbackFluidMeshCanvas(
     time: Float,
     modifier: Modifier,
 ) {
-    Box(modifier = modifier.fillMaxSize().background(Color(0xFF0A0A10))) {
+    Box(modifier = modifier.fillMaxSize().background(Color(0xFF0B0E16))) {
         Canvas(Modifier.fillMaxSize()) {
             val t = time * 0.25f
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(c1.copy(alpha = 0.85f), Color.Transparent),
+                    colors = listOf(c1.copy(alpha = 0.88f), Color.Transparent),
                     center = Offset(size.width * (0.28f + 0.18f * sin(t)), size.height * (0.25f + 0.15f * cos(t))),
-                    radius = size.maxDimension * 0.8f,
+                    radius = size.maxDimension * 0.82f,
                 )
             )
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(c3.copy(alpha = 0.75f), Color.Transparent),
+                    colors = listOf(c3.copy(alpha = 0.78f), Color.Transparent),
                     center = Offset(size.width * (0.78f + 0.16f * cos(t * 0.8f)), size.height * (0.30f + 0.18f * sin(t))),
                     radius = size.maxDimension * 0.78f,
                 )
             )
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(c4.copy(alpha = 0.65f), c2.copy(alpha = 0.85f)),
+                    colors = listOf(c4.copy(alpha = 0.68f), c2.copy(alpha = 0.88f)),
                     center = Offset(size.width * (0.35f + 0.2f * cos(t * 0.7f)), size.height * (0.80f + 0.12f * sin(t))),
                     radius = size.maxDimension * 0.9f,
                 )

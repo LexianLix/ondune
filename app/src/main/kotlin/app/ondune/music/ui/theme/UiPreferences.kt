@@ -29,7 +29,7 @@ enum class AppIconStyle(
 }
 
 data class UiPreferencesState(
-    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val motionQuality: MotionQuality = MotionQuality.RICH,
     val iconStyle: AppIconStyle = AppIconStyle.AURORA,
     val showTranslation: Boolean = true,
@@ -44,7 +44,7 @@ class UiPreferencesStore(private val context: Context) {
 
     private fun load(): UiPreferencesState {
         val theme = prefs.getString("theme", null)?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
-            ?: AppThemeMode.DARK
+            ?: AppThemeMode.SYSTEM
         val motion = prefs.getString("motion", null)?.let { runCatching { MotionQuality.valueOf(it) }.getOrNull() }
             ?: MotionQuality.RICH
         val icon = prefs.getString("icon", null)?.let { runCatching { AppIconStyle.valueOf(it) }.getOrNull() }

@@ -55,7 +55,8 @@ internal class AccountRepository @Inject constructor(
         val result = login.poll(active)
         if (result.credentials != null) {
             val session = checkNotNull(result.credentials)
-            save(session, session.profile())
+            val resolvedProfile = runCatching { login.profile(session) }.getOrElse { session.profile() }
+            save(session, resolvedProfile)
         }
         if (result.status in setOf(QrLoginStatus.COMPLETED, QrLoginStatus.EXPIRED, QrLoginStatus.CANCELLED)) attempt = null
         present.copy(status = result.status).also { displayed = it }
@@ -67,6 +68,27 @@ internal class AccountRepository @Inject constructor(
             attempt = null
             displayed = previous.copy(status = QrLoginStatus.CANCELLED)
         }
+    }
+
+    override suspend fun sendPhoneCode(phone: String, countryCode: Int): PhoneAuthCodeResult = locked {
+        try {
+            login.sendPhoneCode(phone, countryCode)
+        } catch (e: IllegalArgumentException) {
+            fail(FailureKind.SIGN_IN_REQUIRED, e.message ?: "请输入有效的手机号")
+        }
+    }
+
+    override suspend fun loginWithPhone(phone: String, authCode: String): UserProfile = locked {
+        val session = try {
+            login.loginWithPhone(phone, authCode)
+        } catch (e: IllegalArgumentException) {
+            fail(FailureKind.SIGN_IN_REQUIRED, e.message ?: "请输入有效的手机号与验证码")
+        }
+        val profile = runCatching { login.profile(session) }.getOrElse { session.profile() }
+        save(session, profile)
+        attempt = null
+        displayed = null
+        profile
     }
 
     override suspend fun importCookie(cookie: String): UserProfile = locked {

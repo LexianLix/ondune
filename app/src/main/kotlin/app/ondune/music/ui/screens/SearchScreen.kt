@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,6 +66,7 @@ fun SearchScreen(
     currentSongMid: String?,
     isPlaying: Boolean,
     bottomPadding: Dp,
+    onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onSongMore: (Song) -> Unit,
     onOpenCollection: (CollectionKind, String, String, String, String?, Boolean, Boolean) -> Unit,
@@ -80,18 +82,30 @@ fun SearchScreen(
             .background(palette.background)
             .statusBarsPadding(),
     ) {
-        Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 12.dp)) {
-            Text(
-                text = "SEARCH",
-                style = MaterialTheme.typography.labelLarge,
-                color = palette.accent,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "搜索",
-                style = MaterialTheme.typography.displaySmall,
-                color = palette.textPrimary,
-            )
+        Column(modifier = Modifier.padding(start = 16.dp, end = 20.dp, top = 12.dp, bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(palette.surfaceElevated)
+                        .applePressable(pressedScale = 0.88f, onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "搜索",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = palette.textPrimary,
+                )
+            }
             Spacer(Modifier.height(14.dp))
 
             // Apple Music Rounded Pill Search Field

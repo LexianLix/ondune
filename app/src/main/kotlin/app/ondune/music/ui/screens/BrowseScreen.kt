@@ -73,13 +73,7 @@ fun BrowseScreen(
                     .padding(start = 20.dp, end = 20.dp, top = 16.dp),
             ) {
                 Text(
-                    text = "DISCOVER",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = palette.accent,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "浏览",
+                    text = "发现",
                     style = MaterialTheme.typography.displaySmall,
                     color = palette.textPrimary,
                 )

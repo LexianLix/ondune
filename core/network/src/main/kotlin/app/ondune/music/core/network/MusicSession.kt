@@ -18,13 +18,20 @@ class MusicSession internal constructor(
     init {
         require(id.matches(Regex("[0-9]{1,24}")))
         require(musicKey.matches(Regex("[A-Za-z0-9_+./=~%-]{1,2048}")))
-        require(loginType in 1..2)
+        require(loginType in 0..6)
     }
 
     internal fun cookieHeader() =
         "uin=$id; qqmusic_uin=$id; qqmusic_key=$musicKey; qm_keyst=$musicKey; tmeLoginType=$loginType"
 
-    fun profile() = UserProfile(id, if (loginType == 1) "微信用户" else "QQ 用户")
+    fun profile() = UserProfile(
+        id,
+        when (loginType) {
+            1 -> "微信用户"
+            2 -> "QQ 用户"
+            else -> "手机用户"
+        },
+    )
 
     override fun toString() = "MusicSession(redacted)"
 

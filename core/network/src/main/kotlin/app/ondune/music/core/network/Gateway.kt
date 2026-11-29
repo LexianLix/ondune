@@ -84,6 +84,65 @@ class Gateway(private val client: OkHttpClient, private val baseUrl: HttpUrl? = 
         return result.obj("data") ?: invalidResponse()
     }
 
+    suspend fun callRawResult(
+        module: String,
+        method: String,
+        parameters: JsonObject = emptyJson,
+        session: MusicSession? = null,
+        encoding: GatewayEncoding = GatewayEncoding.WEB,
+        common: JsonObject = emptyJson,
+    ): Pair<Long, JsonObject> {
+        val payload = buildJsonObject {
+            putJsonObject("comm") {
+                put("g_tk", session?.musicKey?.fold(5381) { acc, char -> acc * 33 + char.code }
+                    ?.and(Int.MAX_VALUE) ?: 5381)
+                put("format", "json")
+                put("platform", "yqq.json")
+                put("ct", 24)
+                put("cv", 0)
+                session?.let {
+                    put("uin", it.id)
+                    put("authst", it.musicKey)
+                    put("tmeLoginType", it.loginType)
+                }
+                common.forEach { (key, value) -> put(key, value) }
+            }
+            putJsonObject("req_0") {
+                put("module", module)
+                put("method", method)
+                put("param", parameters)
+            }
+        }.toString()
+        val url = (baseUrl ?: encoding.endpoint.toHttpUrl()).newBuilder().apply {
+            if (encoding != GatewayEncoding.WEB) {
+                addQueryParameter("sign", WebProtocol.sign(payload))
+                addQueryParameter("_", System.currentTimeMillis().toString())
+            }
+            if (encoding == GatewayEncoding.AG1) addQueryParameter("encoding", "ag-1")
+        }.build()
+        val body = if (encoding == GatewayEncoding.AG1) {
+            WebProtocol.encodeRequest(payload).toRequestBody("application/octet-stream".toMediaType())
+        } else {
+            payload.toRequestBody("application/json".toMediaType())
+        }
+        val request = Request.Builder().url(url)
+            .header("Referer", "https://y.qq.com/")
+            .header("Origin", "https://y.qq.com")
+            .apply { session?.let { header("Cookie", it.cookieHeader()) } }
+            .post(body).build()
+        val bytes = client.read(request).bytes
+        val root = try {
+            val json = if (encoding == GatewayEncoding.AG1) WebProtocol.decodeResponse(bytes) else bytes.decodeToString()
+            Json.parseToJsonElement(json) as? JsonObject ?: invalidResponse()
+        } catch (_: IllegalArgumentException) {
+            invalidResponse()
+        }
+        checkCode(root.long("code"), session)
+        val result = root.obj("req_0") ?: invalidResponse()
+        val code = result.long("code") ?: invalidResponse()
+        return code to (result.obj("data") ?: emptyJson)
+    }
+
     private fun checkCode(code: Long?, session: MusicSession?) {
         when (code) {
             0L -> Unit
@@ -110,7 +169,13 @@ internal suspend fun OkHttpClient.read(
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                continuation.resumeWithException(OnduneException(FailureKind.NETWORK, "QQ Music request failed"))
+                val reason = when (e) {
+                    is java.net.SocketTimeoutException -> "网络请求超时，请检查网络后重试"
+                    is java.net.UnknownHostException -> "无法解析服务器地址，请检查网络"
+                    is javax.net.ssl.SSLException -> "安全连接中断，请稍后重试"
+                    else -> "网络连接异常，请重试 (${e.javaClass.simpleName})"
+                }
+                continuation.resumeWithException(OnduneException(FailureKind.NETWORK, reason))
             }
 
             override fun onResponse(call: Call, response: Response) {

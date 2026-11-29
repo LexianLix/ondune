@@ -9,6 +9,8 @@ interface AuthRepository {
     suspend fun beginQrLogin(provider: LoginProvider): QrLoginSession
     suspend fun pollQrLogin(sessionId: String): QrLoginSession
     suspend fun cancelQrLogin(sessionId: String)
+    suspend fun sendPhoneCode(phone: String, countryCode: Int = 86): PhoneAuthCodeResult
+    suspend fun loginWithPhone(phone: String, authCode: String): UserProfile
     suspend fun importCookie(cookie: String): UserProfile
     suspend fun refresh(): UserProfile
     suspend fun signOut()

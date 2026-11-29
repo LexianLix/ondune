@@ -605,6 +605,8 @@ data class AuthUiState(
     val busy: Boolean = false,
     val statusText: String? = null,
     val error: String? = null,
+    val phoneCooldownSec: Int = 0,
+    val captchaSecurityUrl: String? = null,
 )
 
 @HiltViewModel
@@ -618,6 +620,88 @@ class AuthViewModel @Inject constructor(
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
     private var pollJob: Job? = null
+    private var cooldownJob: Job? = null
+
+    fun sendPhoneCode(phone: String, countryCode: Int = 86) {
+        if (_uiState.value.phoneCooldownSec > 0 || _uiState.value.busy) return
+        val clean = phone.trim()
+        if (!clean.matches(Regex("[0-9]{5,20}"))) {
+            _uiState.value = _uiState.value.copy(error = "请输入正确的手机号", statusText = null)
+            return
+        }
+        cancelActiveQr()
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, captchaSecurityUrl = null, statusText = "正在发送验证码…")
+            runCatching { authRepository.sendPhoneCode(clean, countryCode) }
+                .onSuccess { res ->
+                    when (res.status) {
+                        app.ondune.music.core.model.PhoneAuthCodeStatus.SENT -> {
+                            _uiState.value = _uiState.value.copy(
+                                busy = false,
+                                statusText = "验证码已发送，请注意查收短信",
+                                error = null,
+                                captchaSecurityUrl = null,
+                            )
+                            startPhoneCooldown()
+                        }
+                        app.ondune.music.core.model.PhoneAuthCodeStatus.CAPTCHA_REQUIRED -> {
+                            _uiState.value = _uiState.value.copy(
+                                busy = false,
+                                statusText = null,
+                                error = "腾讯安全风控提示：请先点击下方按钮完成滑块/安全验证，完成后再重新获取验证码",
+                                captchaSecurityUrl = res.securityUrl,
+                            )
+                        }
+                        app.ondune.music.core.model.PhoneAuthCodeStatus.RATE_LIMITED -> {
+                            _uiState.value = _uiState.value.copy(
+                                busy = false,
+                                statusText = null,
+                                error = "验证码请求过于频繁，请稍后再试",
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(busy = false, statusText = null, error = err.toFriendlyMessage())
+                }
+        }
+    }
+
+    private fun startPhoneCooldown() {
+        cooldownJob?.cancel()
+        cooldownJob = viewModelScope.launch {
+            for (sec in 60 downTo 0) {
+                _uiState.value = _uiState.value.copy(phoneCooldownSec = sec)
+                if (sec > 0) delay(1_000L)
+            }
+        }
+    }
+
+    fun loginWithPhone(phone: String, authCode: String, onSuccess: () -> Unit) {
+        val cleanPhone = phone.trim()
+        val cleanCode = authCode.trim()
+        if (!cleanPhone.matches(Regex("[0-9]{5,20}"))) {
+            _uiState.value = _uiState.value.copy(error = "请输入正确的手机号")
+            return
+        }
+        if (!cleanCode.matches(Regex("[0-9]{4,8}"))) {
+            _uiState.value = _uiState.value.copy(error = "请输入 4–8 位短信验证码")
+            return
+        }
+        cancelActiveQr()
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, statusText = "正在验证短信登录…")
+            runCatching { authRepository.loginWithPhone(cleanPhone, cleanCode) }
+                .onSuccess {
+                    cooldownJob?.cancel()
+                    _uiState.value = AuthUiState(statusText = "手机号登录成功")
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(busy = false, statusText = null, error = err.toFriendlyMessage())
+                }
+        }
+    }
 
     fun startQrLogin(provider: LoginProvider) {
         cancelActiveQr()
@@ -642,14 +726,27 @@ class AuthViewModel @Inject constructor(
         pollJob?.cancel()
         pollJob = viewModelScope.launch {
             var current = initial
+            var consecutiveNetworkErrors = 0
             while (isActive) {
                 delay(current.pollIntervalMs.coerceAtLeast(1_500L))
                 val pollResult = runCatching { authRepository.pollQrLogin(current.id) }
                 val updated = pollResult.getOrNull()
                 if (updated == null) {
-                    _uiState.value = _uiState.value.copy(error = pollResult.exceptionOrNull()?.toFriendlyMessage())
+                    val err = pollResult.exceptionOrNull()
+                    val isTransientNetwork = (err as? app.ondune.music.core.model.OnduneException)?.kind ==
+                        app.ondune.music.core.model.FailureKind.NETWORK
+                    if (isTransientNetwork && consecutiveNetworkErrors < 5) {
+                        consecutiveNetworkErrors++
+                        _uiState.value = _uiState.value.copy(
+                            statusText = "正在重新连接验证扫码状态（$consecutiveNetworkErrors/5）…",
+                            error = null,
+                        )
+                        continue
+                    }
+                    _uiState.value = _uiState.value.copy(error = err?.toFriendlyMessage())
                     break
                 }
+                consecutiveNetworkErrors = 0
                 current = updated
                 _uiState.value = _uiState.value.copy(
                     qrSession = updated,
@@ -666,6 +763,27 @@ class AuthViewModel @Inject constructor(
                     break
                 }
             }
+        }
+    }
+
+    fun pollNow() {
+        val current = _uiState.value.qrSession ?: return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(statusText = "正在检查扫码状态…", error = null)
+            runCatching { authRepository.pollQrLogin(current.id) }
+                .onSuccess { updated ->
+                    _uiState.value = _uiState.value.copy(
+                        qrSession = if (updated.status == QrLoginStatus.COMPLETED) null else updated,
+                        statusText = statusMessage(updated.status),
+                        error = null,
+                    )
+                    if (updated.status == QrLoginStatus.COMPLETED) {
+                        pollJob?.cancel()
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(error = err.toFriendlyMessage())
+                }
         }
     }
 

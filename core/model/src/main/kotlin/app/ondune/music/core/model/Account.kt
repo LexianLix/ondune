@@ -10,6 +10,12 @@ sealed interface AuthState {
 enum class LoginProvider { QQ, WECHAT }
 enum class QrLoginStatus { WAITING_FOR_SCAN, WAITING_FOR_CONFIRMATION, COMPLETED, EXPIRED, CANCELLED }
 
+enum class PhoneAuthCodeStatus { SENT, CAPTCHA_REQUIRED, RATE_LIMITED }
+data class PhoneAuthCodeResult(
+    val status: PhoneAuthCodeStatus,
+    val securityUrl: String? = null,
+)
+
 data class QrLoginSession(
     val id: String,
     val provider: LoginProvider,

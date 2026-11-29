@@ -32,8 +32,21 @@ internal object DataModule {
 
     @Provides @Singleton
     fun http(): OkHttpClient = OkHttpClient.Builder()
-        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-        .connectTimeout(12, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(true)
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val original = chain.request()
+            val req = if (original.header("User-Agent") == null) {
+                original.newBuilder()
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    )
+                    .build()
+            } else original
+            chain.proceed(req)
+        }
+        .build()
 
     @Provides @Singleton
     fun database(@ApplicationContext context: Context): OnduneDatabase =

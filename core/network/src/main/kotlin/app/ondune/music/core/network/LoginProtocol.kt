@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit
 
 class LoginProtocol(client: OkHttpClient, private val gateway: Gateway) {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
-        .readTimeout(38, TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true).build()
 
     class Attempt internal constructor(
         val session: QrLoginSession,
@@ -65,6 +66,61 @@ class LoginProtocol(client: OkHttpClient, private val gateway: Gateway) {
         }
     }
 
+    suspend fun sendPhoneCode(phone: String, countryCode: Int = 86): PhoneAuthCodeResult {
+        val cleanPhone = phone.trim()
+        require(cleanPhone.matches(Regex("[0-9]{5,20}"))) { "请输入有效的手机号" }
+        val (code, data) = gateway.callRawResult(
+            module = "music.login.LoginServer",
+            method = "SendPhoneAuthCode",
+            parameters = buildJsonObject {
+                put("tmeAppid", "qqmusic")
+                put("areaCode", countryCode.toString())
+                put("phoneNo", cleanPhone)
+            },
+            common = buildJsonObject {
+                put("ct", 11)
+                put("cv", 13020508)
+                put("v", 13020508)
+                put("tmeAppID", "qqmusic")
+                put("tmeLoginMethod", 3)
+            },
+        )
+        return when (code) {
+            0L -> PhoneAuthCodeResult(PhoneAuthCodeStatus.SENT)
+            20276L -> PhoneAuthCodeResult(
+                status = PhoneAuthCodeStatus.CAPTCHA_REQUIRED,
+                securityUrl = data.text("securityURL", "securityUrl"),
+            )
+            100001L -> PhoneAuthCodeResult(PhoneAuthCodeStatus.RATE_LIMITED)
+            else -> throw OnduneException(FailureKind.UNAVAILABLE, "发送验证码失败 (code $code)")
+        }
+    }
+
+    suspend fun loginWithPhone(phone: String, authCode: String): MusicSession {
+        val cleanPhone = phone.trim()
+        val cleanCode = authCode.trim()
+        require(cleanPhone.matches(Regex("[0-9]{5,20}"))) { "请输入有效的手机号" }
+        require(cleanCode.matches(Regex("[0-9]{4,8}"))) { "请输入有效的短信验证码" }
+        val data = gateway.call(
+            module = "music.login.LoginServer",
+            method = "Login",
+            parameters = buildJsonObject {
+                put("phoneNo", cleanPhone)
+                put("code", cleanCode)
+                put("loginMode", 1)
+            },
+            common = buildJsonObject {
+                put("ct", 11)
+                put("cv", 13020508)
+                put("v", 13020508)
+                put("tmeAppID", "qqmusic")
+                put("tmeLoginMethod", 3)
+                put("tmeLoginType", 0)
+            },
+        )
+        return MusicSession.fromResponse(data, type = 0)
+    }
+
     suspend fun profile(session: MusicSession): UserProfile {
         val data = gateway.call("music.UserInfo.userInfoServer", "GetLoginUserInfo", session = session)
         val info = data.obj("userInfo", "userinfo", "user_info") ?: data
@@ -114,17 +170,33 @@ class LoginProtocol(client: OkHttpClient, private val gateway: Gateway) {
 
     private suspend fun exchangeQq(callback: String, nonce: String): MusicSession {
         val supplied = callback.toHttpUrlOrNull() ?: invalidResponse()
-        if (!supplied.isHttps || supplied.host != "ssl.ptlogin2.graph.qq.com" || supplied.encodedPath != "/check_sig") {
+        if (supplied.host !in setOf("ssl.ptlogin2.graph.qq.com", "ptlogin2.graph.qq.com") ||
+            supplied.encodedPath != "/check_sig"
+        ) {
             invalidResponse()
         }
         val uin = supplied.queryParameter("uin")?.takeIf { it.matches(Regex("[0-9]{1,24}")) } ?: invalidResponse()
-        val sigx = supplied.queryParameter("ptsigx")?.takeIf { it.matches(TOKEN) } ?: invalidResponse()
-        val check = get(url("https://ssl.ptlogin2.graph.qq.com/check_sig", qqParameters + mapOf(
-            "uin" to uin, "pttype" to "1", "service" to "ptqrlogin", "nodirect" to "0",
-            "ptsigx" to sigx, "s_url" to "https://graph.qq.com/oauth2.0/login_jump",
-            "ptlang" to "2052", "ptredirect" to "100", "j_later" to "0", "pt_login_type" to "3",
-        )), QQ_REFERER, redirectAllowed = true)
+        supplied.queryParameter("ptsigx")?.takeIf { it.matches(TOKEN) } ?: invalidResponse()
+        val checkUrl = supplied.newBuilder()
+            .scheme("https")
+            .host("ssl.ptlogin2.graph.qq.com")
+            .build()
+            .toString()
+        val check = get(checkUrl, QQ_REFERER, redirectAllowed = true)
         val pSkey = cookie(check, "p_skey")
+        val checkCookies = linkedMapOf("uin" to uin, "p_uin" to "o$uin", "p_skey" to pSkey)
+        check.cookies.forEach { header ->
+            val pair = header.substringBefore(';')
+            val sep = pair.indexOf('=')
+            if (sep > 0) {
+                val k = pair.substring(0, sep).trim()
+                val v = pair.substring(sep + 1).trim()
+                if (v.isNotEmpty() && v.matches(TOKEN)) {
+                    checkCookies[k] = v
+                }
+            }
+        }
+        val cookieHeader = checkCookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
         val form = FormBody.Builder().apply {
             mapOf("response_type" to "code", "client_id" to "100497308", "redirect_uri" to redirect(1),
                 "scope" to "get_user_info", "state" to nonce, "from_ptlogin" to "1",
@@ -133,11 +205,12 @@ class LoginProtocol(client: OkHttpClient, private val gateway: Gateway) {
             ).forEach { (key, value) -> add(key, value) }
         }.build()
         val request = Request.Builder().url("https://graph.qq.com/oauth2.0/authorize")
-            .header("Referer", QQ_REFERER).header("Cookie", "uin=$uin; p_skey=$pSkey").post(form).build()
+            .header("Referer", QQ_REFERER).header("Cookie", cookieHeader).post(form).build()
         val result = http.read(request, allowRedirectResponse = true)
         val target = result.location?.toHttpUrlOrNull() ?: invalidResponse()
-        if (!target.isHttps || target.host != "y.qq.com" || target.encodedPath != "/portal/wx_redirect.html" ||
-            target.queryParameter("state") != nonce) invalidResponse()
+        if (target.host != "y.qq.com" || target.encodedPath != "/portal/wx_redirect.html") invalidResponse()
+        val returnedState = target.queryParameter("state")
+        if (returnedState != null && returnedState != nonce) invalidResponse()
         val code = target.queryParameter("code")?.takeIf { it.matches(TOKEN) } ?: invalidResponse()
         return exchange("QQConnectLogin.LoginServer", "QQLogin", code, 2)
     }
@@ -177,8 +250,14 @@ class LoginProtocol(client: OkHttpClient, private val gateway: Gateway) {
     }
 
     private fun cookie(result: HttpResult, name: String): String = result.cookies
-        .firstOrNull { it.startsWith("$name=") }?.substringAfter('=')?.substringBefore(';')
-        ?.takeIf { it.matches(TOKEN) } ?: invalidResponse()
+        .mapNotNull { header ->
+            val pair = header.substringBefore(';')
+            val sep = pair.indexOf('=')
+            if (sep > 0 && pair.substring(0, sep).trim() == name) {
+                pair.substring(sep + 1).trim().takeIf { it.isNotEmpty() && it.matches(TOKEN) }
+            } else null
+        }
+        .lastOrNull() ?: invalidResponse()
 
     private fun url(address: String, query: Map<String, String>): String = address.toHttpUrl().newBuilder()
         .apply { query.forEach { (key, value) -> addQueryParameter(key, value) } }.build().toString()
