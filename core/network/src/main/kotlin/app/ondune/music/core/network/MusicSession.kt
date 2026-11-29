@@ -35,13 +35,17 @@ class MusicSession internal constructor(
         loginOpenId = loginOpenId,
         loginRefreshToken = loginRefreshToken,
         expiresAtMs = expiresAtMs,
-        nickName = profile.name.takeIf { it.isNotBlank() } ?: nickName,
-        avatarUrl = profile.avatarUrl?.takeIf { it.isNotBlank() } ?: avatarUrl,
+        nickName = profile.name.takeIf { it.isNotBlank() && !isPlaceholderName(it) }
+            ?: nickName?.takeIf { it.isNotBlank() && !isPlaceholderName(it) },
+        avatarUrl = normalizeAvatar(profile.avatarUrl) ?: avatarUrl,
     )
+
+    fun needsProfileHydration(): Boolean =
+        nickName.isNullOrBlank() || isPlaceholderName(nickName) || avatarUrl.isNullOrBlank() || encryptedId.isNullOrBlank()
 
     fun profile() = UserProfile(
         id = id,
-        name = nickName?.takeIf { it.isNotBlank() } ?: when (loginType) {
+        name = nickName?.takeIf { it.isNotBlank() && !isPlaceholderName(it) } ?: when (loginType) {
             1 -> "微信用户"
             2 -> "QQ 用户"
             else -> "QQ 音乐用户"
@@ -52,6 +56,10 @@ class MusicSession internal constructor(
     override fun toString() = "MusicSession(redacted)"
 
     companion object {
+        private val PLACEHOLDER_NAMES = setOf("手机用户", "QQ 用户", "微信用户", "QQ 音乐用户", "QQ音乐用户")
+
+        fun isPlaceholderName(raw: String?): Boolean = raw.isNullOrBlank() || raw.trim() in PLACEHOLDER_NAMES
+
         private fun normalizeAvatar(raw: String?): String? = when {
             raw.isNullOrBlank() -> null
             raw.startsWith("https://") -> raw

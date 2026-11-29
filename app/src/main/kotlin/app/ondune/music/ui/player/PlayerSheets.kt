@@ -523,13 +523,16 @@ fun CommentsSheet(
     song: Song,
     state: CommentsUiState,
     onLoadMore: () -> Unit,
+    onRetry: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val palette = OnduneColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = palette.surface,
         contentColor = palette.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -537,54 +540,104 @@ fun CommentsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 320.dp, max = 580.dp)
+                .heightIn(min = 360.dp, max = 640.dp)
                 .navigationBarsPadding(),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-                Text(
-                    text = "精彩评论",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = palette.textPrimary,
-                )
-                Text(
-                    text = "${song.title} · ${song.artistLine}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "精彩评论",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = palette.textPrimary,
+                        )
+                        if (state.items.isNotEmpty()) {
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.accentSoft)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "${state.items.size}+",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.accent,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${song.title} · ${song.artistLine}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = palette.divider, thickness = 0.5.dp)
 
             when {
                 state.loading -> {
-                    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.4.dp)
+                    Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = palette.accent, strokeWidth = 2.4.dp)
+                            Spacer(Modifier.height(12.dp))
+                            Text("正在加载精彩评论…", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                        }
                     }
                 }
                 state.error != null -> {
-                    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-                        Text(state.error, color = palette.textSecondary)
+                    Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 24.dp)) {
+                            Text(state.error, color = palette.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.height(10.dp))
+                            TextButton(onClick = onRetry) {
+                                Text("重新加载评论", color = palette.accent, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
                 state.items.isEmpty() -> {
-                    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-                        Text("暂无评论", color = palette.textSecondary)
+                    Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("这首歌暂时还没有评论", color = palette.textSecondary)
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(onClick = onRetry) {
+                                Text("刷新看看", color = palette.accent)
+                            }
+                        }
                     }
                 }
                 else -> {
                     LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(state.items, key = { it.id }) { comment ->
-                            Row(modifier = Modifier.fillMaxWidth()) {
+                            val cardShape = RoundedCornerShape(18.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(cardShape)
+                                    .background(palette.surfaceElevated.copy(alpha = if (palette.isDark) 0.58f else 0.72f))
+                                    .border(0.5.dp, palette.glassBorder, cardShape)
+                                    .padding(14.dp),
+                            ) {
                                 OnduneArtwork(
                                     url = comment.author.avatarUrl,
                                     contentDescription = comment.author.name,
                                     shape = CircleShape,
-                                    modifier = Modifier.size(36.dp),
+                                    modifier = Modifier.size(38.dp),
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -595,36 +648,48 @@ fun CommentsSheet(
                                     ) {
                                         Text(
                                             text = comment.author.name,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = palette.textSecondary,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = palette.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
                                         )
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (comment.likeCount >= 100) palette.accentSoft else palette.surface)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.ThumbUpOffAlt,
                                                 contentDescription = null,
-                                                tint = palette.textTertiary,
-                                                modifier = Modifier.size(14.dp),
+                                                tint = if (comment.likeCount >= 100) palette.accent else palette.textTertiary,
+                                                modifier = Modifier.size(13.dp),
                                             )
                                             Spacer(Modifier.width(4.dp))
                                             Text(
                                                 text = comment.likeCount.toString(),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = palette.textTertiary,
+                                                color = if (comment.likeCount >= 100) palette.accent else palette.textTertiary,
                                             )
                                         }
                                     }
-                                    Spacer(Modifier.height(4.dp))
+                                    Spacer(Modifier.height(6.dp))
                                     Text(
                                         text = comment.text,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = palette.textPrimary,
                                     )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = dateFormat.format(Date(comment.publishedAtMs)),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.textTertiary,
-                                    )
+                                    if (comment.publishedAtMs > 0L) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = dateFormat.format(Date(comment.publishedAtMs)),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.textTertiary,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -637,10 +702,10 @@ fun CommentsSheet(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (state.loadingMore) {
-                                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = palette.accent)
                                     } else {
                                         TextButton(onClick = onLoadMore) {
-                                            Text("加载更多评论", color = palette.accent)
+                                            Text("加载更多评论", color = palette.accent, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }

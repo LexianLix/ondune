@@ -129,12 +129,56 @@ internal class RemoteLibrary @Inject constructor(private val gateway: Gateway, p
             ?: fail(FailureKind.FORBIDDEN, "当前账号没有这个歌单的编辑权限")
 
     private suspend fun encryptedId(session: MusicSession): String {
-        session.encryptedId?.let { return it }
+        session.encryptedId?.takeIf { it.isNotBlank() }?.let { return it }
+        // 1. Try UnifiedHomepageSrv.GetHomepageHeader (returns EncryptedUin directly for numeric uin)
+        runCatching {
+            val hp = gateway.call(
+                module = "music.UnifiedHomepage.UnifiedHomepageSrv",
+                method = "GetHomepageHeader",
+                parameters = buildJsonObject {
+                    put("uin", session.id)
+                    put("IsQueryTabDetail", 1)
+                },
+                session = session,
+                common = buildJsonObject {
+                    put("ct", 11)
+                    put("cv", 13020508)
+                    put("v", 13020508)
+                    put("tmeAppID", "qqmusic")
+                    put("tmeLoginType", if (session.loginType > 0) session.loginType else 1)
+                },
+            )
+            hp.obj("Info")?.obj("BaseInfo")?.text("EncryptedUin", "encryptedUin")
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+
+        // 2. Fallback: GetPlaylistByUin -> CgiGetDiss(dirinfo.encrypt_uin)
         val data = gateway.call("music.musicasset.PlaylistBaseRead", "GetPlaylistByUin",
             buildJsonObject { put("uin", session.id) }, session)
-        val row = data.array("v_playlist").objects().firstOrNull { it.long("dirid", "dirId") == LIKED_DIRECTORY }
-        return data.text("encrypt_uin", "encryptUin", "euin") ?: row?.text("encrypt_uin", "encryptUin", "euin")
-            ?: fail(FailureKind.UNAVAILABLE, "此登录会话缺少资料库所需的账号标识")
+        val rows = data.array("v_playlist").objects()
+        val likedRow = rows.firstOrNull { it.long("dirid", "dirId") == LIKED_DIRECTORY }
+        val direct = data.text("encrypt_uin", "encryptUin", "euin")
+            ?: likedRow?.text("encrypt_uin", "encryptUin", "euin")
+        if (!direct.isNullOrBlank()) return direct
+
+        val anchorTid = likedRow?.long("tid") ?: rows.firstNotNullOfOrNull { it.long("tid")?.takeIf { tid -> tid > 0L } }
+        if (anchorTid != null && anchorTid > 0L) {
+            runCatching {
+                val diss = gateway.call(
+                    module = "music.srfDissInfo.DissInfo",
+                    method = "CgiGetDiss",
+                    parameters = buildJsonObject {
+                        put("disstid", anchorTid)
+                        put("song_begin", 0)
+                        put("song_num", 1)
+                        put("userinfo", true)
+                    },
+                    session = session,
+                )
+                diss.obj("dirinfo")?.text("encrypt_uin")
+                    ?: diss.obj("dirinfo")?.obj("creator")?.text("encrypt_uin")
+            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        fail(FailureKind.UNAVAILABLE, "此登录会话缺少资料库所需的账号标识")
     }
 
     private fun checkMutation(data: JsonObject) {

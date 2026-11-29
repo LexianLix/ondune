@@ -126,11 +126,46 @@ class LoginProtocol(client: OkHttpClient, private val gateway: Gateway) {
     }
 
     suspend fun resolveProfileWithEuin(session: MusicSession): Pair<UserProfile, String?> {
-        var euin = session.encryptedId
-        var foundNick: String? = session.nickName
-        var foundAvatar: String? = session.avatarUrl
+        var euin = session.encryptedId?.takeIf { it.isNotBlank() }
+        var foundNick: String? = session.nickName?.takeIf { !MusicSession.isPlaceholderName(it) }
+        var foundAvatar: String? = normalizeProfileUrl(session.avatarUrl)
 
-        // 1. Resolve euin + possible nickname/avatar from user's playlist base info
+        val mobileCommon = buildJsonObject {
+            put("ct", 11)
+            put("cv", 13020508)
+            put("v", 13020508)
+            put("tmeAppID", "qqmusic")
+            put("tmeLoginType", if (session.loginType > 0) session.loginType else 1)
+        }
+
+        suspend fun queryHomepageHeader(targetUin: String) {
+            runCatching {
+                val hp = gateway.call(
+                    module = "music.UnifiedHomepage.UnifiedHomepageSrv",
+                    method = "GetHomepageHeader",
+                    parameters = buildJsonObject {
+                        put("uin", targetUin)
+                        put("IsQueryTabDetail", 1)
+                    },
+                    session = session,
+                    common = mobileCommon,
+                )
+                val baseInfo = hp.obj("Info")?.obj("BaseInfo") ?: hp.obj("BaseInfo") ?: hp
+                baseInfo.text("Name", "name", "NickName", "nick")
+                    ?.takeIf { !MusicSession.isPlaceholderName(it) }
+                    ?.let { foundNick = it }
+                normalizeProfileUrl(baseInfo.text("BigAvatar", "Avatar", "avatar", "HeadUrl", "headurl"))
+                    ?.let { foundAvatar = it }
+                baseInfo.text("EncryptedUin", "encryptedUin", "encrypt_uin")
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { euin = it }
+            }
+        }
+
+        // 1. Primary: UnifiedHomepageSrv.GetHomepageHeader (accepts numeric uin or euin with ct=11)
+        queryHomepageHeader(euin ?: session.id)
+
+        // 2. If euin is still missing, resolve it via GetPlaylistByUin -> CgiGetDiss(dirinfo.encrypt_uin)
         if (euin.isNullOrBlank() || foundNick.isNullOrBlank() || foundAvatar.isNullOrBlank()) {
             runCatching {
                 val base = gateway.call(
@@ -141,44 +176,59 @@ class LoginProtocol(client: OkHttpClient, private val gateway: Gateway) {
                 )
                 euin = euin ?: base.text("encrypt_uin", "encryptUin", "euin")
                 val rows = base.array("v_playlist").objects()
-                if (euin.isNullOrBlank()) {
-                    euin = rows.firstNotNullOfOrNull { it.text("encrypt_uin", "encryptUin", "euin") }
-                }
                 if (foundNick.isNullOrBlank()) {
                     foundNick = rows.firstNotNullOfOrNull { it.text("nickname", "nick", "nickName") }
+                        ?.takeIf { !MusicSession.isPlaceholderName(it) }
                 }
                 if (foundAvatar.isNullOrBlank()) {
                     foundAvatar = normalizeProfileUrl(rows.firstNotNullOfOrNull { it.text("avatar", "headurl", "headUrl") })
                 }
+                if (euin.isNullOrBlank()) {
+                    val anchorTid = rows.firstOrNull { it.long("dirId", "dirid") == 201L }?.long("tid")
+                        ?: rows.firstNotNullOfOrNull { it.long("tid")?.takeIf { tid -> tid > 0L } }
+                    if (anchorTid != null && anchorTid > 0L) {
+                        val diss = gateway.call(
+                            module = "music.srfDissInfo.DissInfo",
+                            method = "CgiGetDiss",
+                            parameters = buildJsonObject {
+                                put("disstid", anchorTid)
+                                put("song_begin", 0)
+                                put("song_num", 1)
+                                put("userinfo", true)
+                            },
+                            session = session,
+                        )
+                        val dirinfo = diss.obj("dirinfo")
+                        val creator = dirinfo?.obj("creator")
+                        euin = dirinfo?.text("encrypt_uin") ?: creator?.text("encrypt_uin")
+                        if (foundNick.isNullOrBlank()) {
+                            foundNick = (creator?.text("nick") ?: dirinfo?.text("host_nick"))
+                                ?.takeIf { !MusicSession.isPlaceholderName(it) }
+                        }
+                        if (foundAvatar.isNullOrBlank()) {
+                            foundAvatar = normalizeProfileUrl(creator?.text("headurl") ?: dirinfo?.text("headurl"))
+                        }
+                    }
+                }
+            }
+            if (!euin.isNullOrBlank() && (foundNick.isNullOrBlank() || foundAvatar.isNullOrBlank())) {
+                queryHomepageHeader(euin!!)
             }
         }
 
-        // 2. Primary QQ Music UnifiedHomepageSrv.GetHomepageHeader (returns Name & Avatar reliably)
-        if (!euin.isNullOrBlank()) {
-            runCatching {
-                val hp = gateway.call(
-                    module = "music.UnifiedHomepage.UnifiedHomepageSrv",
-                    method = "GetHomepageHeader",
-                    parameters = buildJsonObject {
-                        put("uin", euin)
-                        put("IsQueryTabDetail", 1)
-                    },
-                    session = session,
-                )
-                val baseInfo = hp.obj("Info")?.obj("BaseInfo") ?: hp.obj("BaseInfo") ?: hp
-                baseInfo.text("Name", "name", "NickName", "nick")?.let { foundNick = it }
-                normalizeProfileUrl(baseInfo.text("Avatar", "avatar", "HeadUrl", "headurl"))?.let { foundAvatar = it }
-                baseInfo.text("EncryptedUin", "encryptedUin")?.let { euin = it }
-            }
-        }
-
-        // 3. Fallback: GetLoginUserInfo
+        // 3. Fallback: GetLoginUserInfo with mobile common
         if (foundNick.isNullOrBlank() || foundAvatar.isNullOrBlank()) {
             runCatching {
-                val data = gateway.call("music.UserInfo.userInfoServer", "GetLoginUserInfo", session = session)
+                val data = gateway.call(
+                    module = "music.UserInfo.userInfoServer",
+                    method = "GetLoginUserInfo",
+                    session = session,
+                    common = mobileCommon,
+                )
                 val info = data.obj("userInfo", "userinfo", "user_info") ?: data
                 if (foundNick.isNullOrBlank()) {
                     foundNick = info.text("nick", "nickname", "nickName", "Name")
+                        ?.takeIf { !MusicSession.isPlaceholderName(it) }
                 }
                 if (foundAvatar.isNullOrBlank()) {
                     foundAvatar = normalizeProfileUrl(info.text("headurl", "headUrl", "avatar", "Avatar"))

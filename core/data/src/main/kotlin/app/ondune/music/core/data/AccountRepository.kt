@@ -34,10 +34,8 @@ internal class AccountRepository @Inject constructor(
                     AuthState.Expired else AuthState.SignedIn(it.profile())
             } ?: AuthState.SignedOut
 
-            // Auto-hydrate missing real nickname & avatar for already-signed-in sessions
-            if (loaded != null && mutableState.value is AuthState.SignedIn &&
-                (loaded.nickName.isNullOrBlank() || loaded.avatarUrl.isNullOrBlank())
-            ) {
+            // Auto-hydrate missing real nickname, avatar, or euin for already-signed-in sessions
+            if (loaded != null && mutableState.value is AuthState.SignedIn && loaded.needsProfileHydration()) {
                 scope.launch {
                     runCatching { login.resolveProfileWithEuin(loaded) }.onSuccess { (profile, euin) ->
                         val enriched = loaded.withProfile(profile, euin)

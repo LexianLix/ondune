@@ -1,10 +1,17 @@
 package app.ondune.music.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,12 +33,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,6 +68,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
@@ -66,10 +79,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ondune.music.core.model.Album
+import app.ondune.music.core.model.AuthState
 import app.ondune.music.core.model.Chart
 import app.ondune.music.core.model.Playlist
 import app.ondune.music.core.model.Song
 import app.ondune.music.ui.graphics.AnimatedEqualizerBars
+import app.ondune.music.ui.graphics.ArtworkAtmosphere
 import app.ondune.music.ui.graphics.EditorialSectionHeader
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.graphics.ShimmerBox
@@ -83,11 +98,14 @@ import app.ondune.music.ui.theme.applePressable
 import app.ondune.music.ui.theme.artistLine
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
+    authState: AuthState,
+    atmosphere: ArtworkAtmosphere,
     currentSongMid: String?,
     isPlaying: Boolean,
     isSongLiked: (Song) -> Boolean,
@@ -98,6 +116,7 @@ fun HomeScreen(
     onOpenCollection: (CollectionKind, String, String, String, String?, Boolean, Boolean) -> Unit,
     onOpenBrowse: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenAccount: () -> Unit,
     onToggleThemeWithReveal: (Offset) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -106,8 +125,21 @@ fun HomeScreen(
     val refreshSpin = remember { Animatable(0f) }
     var themeBtnCenter by remember { mutableStateOf(Offset.Zero) }
     val dayOfMonth = remember { Calendar.getInstance().get(Calendar.DAY_OF_MONTH).toString() }
+    val timeGreeting = remember {
+        when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+            in 5..10 -> "早上好"
+            in 11..13 -> "中午好"
+            in 14..17 -> "下午好"
+            in 18..22 -> "晚上好"
+            else -> "夜深了"
+        }
+    }
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val quickPickColWidth = (screenWidthDp - 64).coerceIn(268, 340).dp
+    val signedIn = authState as? AuthState.SignedIn
+
+    val ambientPrimary by animateColorAsState(atmosphere.primary, tween(900), label = "homeAmb1")
+    val ambientAccent by animateColorAsState(atmosphere.accent, tween(900), label = "homeAmb2")
 
     PullToRefreshBox(
         isRefreshing = state.refreshing,
@@ -116,40 +148,96 @@ fun HomeScreen(
             .fillMaxSize()
             .background(palette.background),
     ) {
+        // Dynamic cover-tinted Ambient Top Aurora Wash (NeriPlayer-inspired living surface)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to ambientPrimary.copy(alpha = if (palette.isDark) 0.30f else 0.16f),
+                        0.45f to ambientAccent.copy(alpha = if (palette.isDark) 0.12f else 0.06f),
+                        1.0f to Color.Transparent,
+                    )
+                )
+        )
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(26.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            // Clean MusicOne Header
+            // Personalized Editorial Header with Live Avatar & Greeting
             item("home_header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(start = 20.dp, end = 20.dp, top = 16.dp),
+                        .padding(start = 20.dp, end = 20.dp, top = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = "首页",
-                        style = MaterialTheme.typography.displaySmall,
-                        color = palette.textPrimary,
-                    )
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .applePressable(pressedScale = 0.97f, onClick = onOpenAccount)
+                            .padding(end = 8.dp, top = 2.dp, bottom = 2.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(44.dp)
+                                .shadow(6.dp, CircleShape, ambientColor = ambientPrimary.copy(alpha = 0.4f))
                                 .clip(CircleShape)
                                 .background(palette.surfaceElevated)
-                                .applePressable(pressedScale = 0.88f, onClick = onOpenBrowse),
+                                .border(
+                                    width = 1.4.dp,
+                                    brush = Brush.linearGradient(listOf(palette.accent, ambientAccent)),
+                                    shape = CircleShape,
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Explore, contentDescription = "发现广场", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
+                            if (signedIn != null && !signedIn.user.avatarUrl.isNullOrBlank()) {
+                                OnduneArtwork(
+                                    url = signedIn.user.avatarUrl,
+                                    contentDescription = signedIn.user.name,
+                                    shape = CircleShape,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = "账号",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = timeGreeting,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textSecondary,
+                            )
+                            Text(
+                                text = signedIn?.user?.name ?: "Ondune 音潋",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 22.sp,
+                                ),
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
@@ -161,7 +249,8 @@ fun HomeScreen(
                                     )
                                 }
                                 .clip(CircleShape)
-                                .background(palette.surfaceElevated)
+                                .background(palette.surface.copy(alpha = if (palette.isDark) 0.72f else 0.86f))
+                                .border(0.6.dp, palette.glassBorder, CircleShape)
                                 .applePressable(pressedScale = 0.88f) {
                                     onToggleThemeWithReveal(themeBtnCenter)
                                 },
@@ -171,18 +260,19 @@ fun HomeScreen(
                                 imageVector = if (palette.isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
                                 contentDescription = "切换浅色/深色",
                                 tint = palette.textPrimary,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(19.dp),
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(palette.surfaceElevated)
+                                .background(palette.surface.copy(alpha = if (palette.isDark) 0.72f else 0.86f))
+                                .border(0.6.dp, palette.glassBorder, CircleShape)
                                 .applePressable(pressedScale = 0.88f, onClick = onOpenSearch),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = palette.textPrimary, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
                         }
                     }
                 }
@@ -275,6 +365,64 @@ fun HomeScreen(
                                         false,
                                     )
                                 }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                // NeriPlayer-inspired 4-Pill Quick Discovery Strip
+                item("home_quick_pills") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HomeQuickActionTile(
+                            icon = Icons.Rounded.Explore,
+                            label = "发现广场",
+                            tint = Color(0xFF38BDF8),
+                            onClick = onOpenBrowse,
+                            modifier = Modifier.weight(1f),
+                        )
+                        HomeQuickActionTile(
+                            icon = Icons.Rounded.Leaderboard,
+                            label = "巅峰榜单",
+                            tint = Color(0xFFFB7185),
+                            onClick = {
+                                val topChart = feed.charts.firstOrNull()
+                                if (topChart != null) {
+                                    onOpenCollection(CollectionKind.CHART, topChart.id, topChart.title, "实时人气飙升", topChart.coverUrl, false, false)
+                                } else {
+                                    onOpenBrowse()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        HomeQuickActionTile(
+                            icon = Icons.Rounded.NewReleases,
+                            label = "新歌速递",
+                            tint = Color(0xFFA78BFA),
+                            onClick = {
+                                onOpenCollection(
+                                    CollectionKind.NEW_SONGS,
+                                    "new_songs",
+                                    "新歌速递",
+                                    "最新上架单曲",
+                                    feed.newSongs.firstOrNull()?.coverUrl,
+                                    false,
+                                    false,
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        HomeQuickActionTile(
+                            icon = Icons.Rounded.AutoAwesome,
+                            label = "私人漫游",
+                            tint = Color(0xFF34D399),
+                            onClick = {
+                                if (radarOrFallback.isNotEmpty()) onPlayOrExpand(radarOrFallback, 0)
                             },
                             modifier = Modifier.weight(1f),
                         )
@@ -583,42 +731,103 @@ private fun DailyRecommendationCard(
 }
 
 @Composable
+private fun HomeQuickActionTile(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = OnduneColors.current
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(palette.surface.copy(alpha = if (palette.isDark) 0.72f else 0.92f))
+            .border(0.6.dp, palette.glassBorder, shape)
+            .applePressable(pressedScale = 0.92f, onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(tint.copy(alpha = if (palette.isDark) 0.22f else 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = palette.textPrimary,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun GuessYouLikeCard(
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(24.dp)
+    val waveTransition = rememberInfiniteTransition(label = "radarWave")
+    val wavePhase by waveTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2.0).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(2600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "wavePhase",
+    )
     Box(
         modifier = modifier
             .aspectRatio(0.84f)
-            .shadow(12.dp, shape, ambientColor = Color(0xFF0B6B53).copy(alpha = 0.35f))
+            .shadow(14.dp, shape, ambientColor = Color(0xFF0B6B53).copy(alpha = 0.42f))
             .clip(shape)
             .background(
                 Brush.linearGradient(
-                    colors = listOf(Color(0xFF157A5F), Color(0xFF0B5844), Color(0xFF073E31))
+                    colors = listOf(Color(0xFF178B6B), Color(0xFF0C5F49), Color(0xFF073B2E))
                 )
             )
             .applePressable(pressedScale = 0.95f, onClick = onClick),
     ) {
-        // Balanced sculptural soundwave bars cleanly anchored in center-right
+        // Living breathing sculptural soundwave bars
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val heights = listOf(0.26f, 0.44f, 0.66f, 0.52f, 0.36f)
+            val baseHeights = listOf(0.28f, 0.46f, 0.68f, 0.54f, 0.36f)
             val barW = size.width * 0.088f
             val gap = size.width * 0.044f
-            val totalW = heights.size * barW + (heights.size - 1) * gap
+            val totalW = baseHeights.size * barW + (baseHeights.size - 1) * gap
             val startX = size.width - totalW - size.width * 0.10f
-            val centerY = size.height * 0.54f
-            heights.forEachIndexed { idx, frac ->
-                val h = size.height * 0.34f * frac
+            val centerY = size.height * 0.48f
+            baseHeights.forEachIndexed { idx, frac ->
+                val pulse = 0.78f + 0.28f * sin(wavePhase + idx * 0.95f)
+                val h = size.height * 0.34f * frac * pulse
                 val x = startX + idx * (barW + gap)
                 drawRoundRect(
-                    color = Color(0xFF7BF2B8).copy(alpha = 0.24f + idx * 0.08f),
+                    color = Color(0xFF7BF2B8).copy(alpha = 0.26f + idx * 0.09f),
                     topLeft = Offset(x, centerY - h / 2f),
                     size = Size(barW, h),
                     cornerRadius = CornerRadius(barW / 2f, barW / 2f),
                 )
             }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(14.dp)
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.22f))
+                .border(0.6.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
         }
         Row(
             modifier = Modifier

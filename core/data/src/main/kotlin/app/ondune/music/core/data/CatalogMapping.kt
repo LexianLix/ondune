@@ -71,10 +71,17 @@ internal fun JsonObject.chart(): Chart? {
 }
 
 internal fun JsonObject.comment(): Comment? {
-    val id = text("CmId", "CommentId", "id") ?: return null
-    val content = text("Content", "content") ?: return null
-    return Comment(id, UserProfile(text("EncryptUin", "Uin").orEmpty(), text("Nick").orEmpty(), text("Avatar").https()),
-        content, (long("PubTime") ?: 0) * 1000, (long("PraiseNum") ?: 0).toInt())
+    val id = text("CmId", "CommentId", "commentid", "rootcommentid", "id") ?: return null
+    val content = text("Content", "content", "rootcommentcontent")
+        ?.replace("\\n", "\n")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() } ?: return null
+    val nick = text("Nick", "nick", "rootcommentnick")?.trim().orEmpty().ifEmpty { "QQ 音乐用户" }
+    val avatar = text("Avatar", "avatarurl", "avatar").https()
+    val uin = text("EncryptUin", "encrypt_uin", "Uin", "uin").orEmpty()
+    val pubSec = long("PubTime", "time") ?: 0L
+    val likes = (long("PraiseNum", "praisenum") ?: 0L).toInt()
+    return Comment(id, UserProfile(uin, nick, avatar), content, pubSec * 1000L, likes)
 }
 
 internal fun String?.https(): String? = when {

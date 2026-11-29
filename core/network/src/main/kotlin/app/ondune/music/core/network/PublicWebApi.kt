@@ -22,6 +22,27 @@ class PublicWebApi(client: OkHttpClient) {
             "aggr" to "1", "lossless" to "1", "cr" to "1", "new_json" to "1",
         ))
 
+    suspend fun songComments(songId: Long, pageZeroBased: Int, size: Int): JsonObject {
+        val url = "https://c.y.qq.com/base/fcgi-bin/fcg_global_comment_h5.fcg".toHttpUrl().newBuilder()
+            .addQueryParameter("biztype", "1")
+            .addQueryParameter("topid", songId.toString())
+            .addQueryParameter("cmd", "8")
+            .addQueryParameter("pagenum", pageZeroBased.coerceAtLeast(0).toString())
+            .addQueryParameter("pagesize", size.coerceIn(1, 25).toString())
+            .addQueryParameter("format", "json")
+            .addQueryParameter("inCharset", "utf8")
+            .addQueryParameter("outCharset", "utf-8")
+            .build()
+        val request = Request.Builder().url(url).header("Referer", "https://y.qq.com/").build()
+        val json = try {
+            Json.parseToJsonElement(http.read(request).bytes.decodeToString()) as? JsonObject ?: invalidResponse()
+        } catch (_: IllegalArgumentException) {
+            invalidResponse()
+        }
+        if (json.long("code") != 0L) invalidResponse()
+        return json
+    }
+
     suspend fun dailyPlaylist(session: MusicSession): String {
         val request = Request.Builder().url("https://c.y.qq.com/node/musicmac/v6/index.html")
             .header("Referer", "https://y.qq.com/").header("Cookie", session.cookieHeader()).build()

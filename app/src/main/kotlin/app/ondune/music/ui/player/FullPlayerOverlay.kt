@@ -4,8 +4,14 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -146,11 +152,24 @@ fun FullPlayerOverlay(
     onAdjustLyricOffset: (Long) -> Unit,
     onResetLyricOffset: () -> Unit,
     onRetryLyrics: () -> Unit,
+    onDragProgressChanged: (Float) -> Unit = {},
 ) {
     AnimatedVisibility(
         visible = visible && playback.song != null,
-        enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(340)) + fadeIn(tween(220)),
-        exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(280)) + fadeOut(tween(180)),
+        enter = slideInVertically(
+            initialOffsetY = { it },
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+        ) + fadeIn(tween(200)) + scaleIn(
+            initialScale = 0.94f,
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+        ),
+        exit = slideOutVertically(
+            targetOffsetY = { it },
+            animationSpec = spring(dampingRatio = 0.94f, stiffness = 420f),
+        ) + fadeOut(tween(180)) + scaleOut(
+            targetScale = 0.96f,
+            animationSpec = tween(200),
+        ),
     ) {
         val song = playback.song ?: return@AnimatedVisibility
         var mode by remember { mutableStateOf(FullPlayerPageMode.ARTWORK) }
@@ -160,6 +179,10 @@ fun FullPlayerOverlay(
         val dragOffsetY = remember { Animatable(0f) }
         val scope = rememberCoroutineScope()
 
+        LaunchedEffect(dragOffsetY.value) {
+            onDragProgressChanged((dragOffsetY.value / 720f).coerceIn(0f, 1f))
+        }
+
         BackHandler(enabled = true) {
             if (mode != FullPlayerPageMode.ARTWORK) {
                 mode = FullPlayerPageMode.ARTWORK
@@ -168,8 +191,32 @@ fun FullPlayerOverlay(
             }
         }
 
-        val cornerRadius = ((dragOffsetY.value / 240f).coerceIn(0f, 1f) * 36f).dp
-        val dismissScale = 1f - ((dragOffsetY.value / 2200f).coerceIn(0f, 0.06f))
+        val cornerRadius = ((dragOffsetY.value / 180f).coerceIn(0f, 1f) * 38f).dp
+        val dismissScale = 1f - ((dragOffsetY.value / 1800f).coerceIn(0f, 0.08f))
+
+        val verticalDismissModifier = Modifier.pointerInput(Unit) {
+            detectVerticalDragGestures(
+                onDragEnd = {
+                    scope.launch {
+                        if (dragOffsetY.value > 165f) {
+                            onDismiss()
+                            dragOffsetY.snapTo(0f)
+                            onDragProgressChanged(0f)
+                        } else {
+                            dragOffsetY.animateTo(0f, OnduneSprings.SheetExpand)
+                        }
+                    }
+                },
+                onDragCancel = {
+                    scope.launch { dragOffsetY.animateTo(0f, OnduneSprings.SheetExpand) }
+                },
+                onVerticalDrag = { _, delta ->
+                    scope.launch {
+                        dragOffsetY.snapTo((dragOffsetY.value + delta).coerceAtLeast(0f))
+                    }
+                },
+            )
+        }
 
         Box(
             modifier = Modifier
@@ -206,42 +253,26 @@ fun FullPlayerOverlay(
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                // Top Drag Handle
-                Box(
+                // Top Drag Handle + Frosted Mode Switcher Pill (封面 · 歌词 · 队列)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(Unit) {
-                            detectVerticalDragGestures(
-                                onDragEnd = {
-                                    scope.launch {
-                                        if (dragOffsetY.value > 180f) {
-                                            onDismiss()
-                                            dragOffsetY.snapTo(0f)
-                                        } else {
-                                            dragOffsetY.animateTo(0f, OnduneSprings.SheetExpand)
-                                        }
-                                    }
-                                },
-                                onDragCancel = {
-                                    scope.launch { dragOffsetY.animateTo(0f, OnduneSprings.SheetExpand) }
-                                },
-                                onVerticalDrag = { _, delta ->
-                                    scope.launch {
-                                        dragOffsetY.snapTo((dragOffsetY.value + delta).coerceAtLeast(0f))
-                                    }
-                                },
-                            )
-                        }
-                        .padding(top = 10.dp, bottom = 6.dp),
-                    contentAlignment = Alignment.Center,
+                        .then(verticalDismissModifier)
+                        .padding(top = 8.dp, bottom = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(40.dp)
+                            .width(42.dp)
                             .height(4.5.dp)
                             .clip(RoundedCornerShape(3.dp))
-                            .background(Color.White.copy(alpha = 0.40f))
+                            .background(Color.White.copy(alpha = 0.42f))
                             .applePressable(onClick = onDismiss)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    PlayerModePillSwitcher(
+                        mode = mode,
+                        onSelectMode = { mode = it },
                     )
                 }
 
@@ -249,10 +280,12 @@ fun FullPlayerOverlay(
                 AnimatedContent(
                     targetState = mode,
                     transitionSpec = {
-                        (fadeIn(tween(260)) + scaleIn(initialScale = 0.96f, animationSpec = tween(260))) togetherWith
-                            (fadeOut(tween(180)) + scaleOut(targetScale = 0.98f, animationSpec = tween(180)))
+                        (fadeIn(tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = tween(240))) togetherWith
+                            (fadeOut(tween(170)) + scaleOut(targetScale = 0.98f, animationSpec = tween(170)))
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (mode == FullPlayerPageMode.ARTWORK) verticalDismissModifier else Modifier),
                     label = "fullPlayerStage",
                 ) { currentMode ->
                     when (currentMode) {
@@ -554,6 +587,16 @@ private fun ArtworkPagerHeroStage(
         animationSpec = OnduneSprings.Bouncy,
         label = "heartBounce",
     )
+    val haloTransition = rememberInfiniteTransition(label = "coverHalo")
+    val haloPulse by haloTransition.animateFloat(
+        initialValue = 0.24f,
+        targetValue = 0.50f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2400, easing = FastOutSlowInEasing),
+            repeatMode = AnimRepeatMode.Reverse,
+        ),
+        label = "haloAlpha",
+    )
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -577,12 +620,34 @@ private fun ArtworkPagerHeroStage(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
+                if (page == pagerState.currentPage && isPlaying) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .aspectRatio(1f)
+                            .graphicsLayer {
+                                scaleX = 1.08f
+                                scaleY = 1.08f
+                                alpha = haloPulse * (1f - absOff)
+                            }
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        atmosphere.accent.copy(alpha = 0.72f),
+                                        atmosphere.primary.copy(alpha = 0.34f),
+                                        Color.Transparent,
+                                    )
+                                ),
+                                shape = CircleShape,
+                            )
+                    )
+                }
                 OnduneArtwork(
                     url = pageSong.coverUrl,
                     contentDescription = pageSong.title,
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(24.dp),
                     borderWidth = 0.8.dp,
-                    borderColor = Color.White.copy(alpha = 0.22f),
+                    borderColor = Color.White.copy(alpha = 0.24f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
@@ -595,9 +660,9 @@ private fun ArtworkPagerHeroStage(
                         }
                         .shadow(
                             elevation = if (page == pagerState.currentPage) coverShadow else 8.dp,
-                            shape = RoundedCornerShape(22.dp),
-                            ambientColor = atmosphere.accent.copy(alpha = 0.65f),
-                            spotColor = Color.Black.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(24.dp),
+                            ambientColor = atmosphere.accent.copy(alpha = 0.72f),
+                            spotColor = Color.Black.copy(alpha = 0.72f),
                         )
                         .pointerInput(pageSong.mid) {
                             detectTapGestures(
@@ -931,6 +996,64 @@ private fun FullPlayerBottomDock(
             active = activeMode == FullPlayerPageMode.QUEUE,
             onClick = onToggleQueue,
         )
+    }
+}
+
+@Composable
+private fun PlayerModePillSwitcher(
+    mode: FullPlayerPageMode,
+    onSelectMode: (FullPlayerPageMode) -> Unit,
+) {
+    val entries = listOf(
+        FullPlayerPageMode.ARTWORK to "封面",
+        FullPlayerPageMode.LYRICS to "歌词",
+        FullPlayerPageMode.QUEUE to "队列",
+    )
+    val selectedIndex = entries.indexOfFirst { it.first == mode }.coerceAtLeast(0)
+    val segWidth = 60.dp
+    val indicatorX by animateDpAsState(
+        targetValue = segWidth * selectedIndex,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
+        label = "modePillX",
+    )
+
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.12f))
+            .border(0.6.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(18.dp))
+            .padding(3.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorX)
+                .width(segWidth)
+                .height(28.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(Color.White.copy(alpha = 0.24f))
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            entries.forEach { (itemMode, label) ->
+                val active = itemMode == mode
+                Box(
+                    modifier = Modifier
+                        .width(segWidth)
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .applePressable(pressedScale = 0.92f) { onSelectMode(itemMode) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        ),
+                        color = if (active) Color.White else Color.White.copy(alpha = 0.68f),
+                    )
+                }
+            }
+        }
     }
 }
 

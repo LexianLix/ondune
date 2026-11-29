@@ -3,8 +3,11 @@ package app.ondune.music.ui
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -146,6 +149,7 @@ fun OnduneApp(
     val libraryVersion by appViewModel.libraryVersion.collectAsStateWithLifecycle()
 
     var fullPlayerOpen by remember { mutableStateOf(false) }
+    var playerDragFraction by remember { mutableFloatStateOf(0f) }
     var songSheetRequest by remember { mutableStateOf<SongSheetRequest?>(null) }
     var showQualitySheet by remember { mutableStateOf(false) }
     var showAudioFxSheet by remember { mutableStateOf(false) }
@@ -219,7 +223,34 @@ fun OnduneApp(
         val currentSong = playback.song
         val currentLiked = currentSong?.let { likedOverrides[it.mid] ?: it.isLiked } ?: false
 
-        Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
+        val effectivePlayerOpen = if (fullPlayerOpen && currentSong != null) (1f - playerDragFraction).coerceIn(0f, 1f) else 0f
+        val backdropScale by animateFloatAsState(
+            targetValue = 1f - effectivePlayerOpen * 0.075f,
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+            label = "backdropScale",
+        )
+        val backdropCorner by animateDpAsState(
+            targetValue = (effectivePlayerOpen * 28f).dp,
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+            label = "backdropCorner",
+        )
+        val backdropScrimAlpha by animateFloatAsState(
+            targetValue = effectivePlayerOpen * 0.42f,
+            animationSpec = tween(220),
+            label = "backdropScrim",
+        )
+
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = backdropScale
+                        scaleY = backdropScale
+                    }
+                    .clip(RoundedCornerShape(backdropCorner))
+                    .background(palette.background)
+            ) {
             NavHost(
                 navController = navController,
                 startDestination = MainTab.HOME.route,
@@ -257,6 +288,8 @@ fun OnduneApp(
                     val vm: HomeViewModel = hiltViewModel()
                     HomeScreen(
                         viewModel = vm,
+                        authState = authState,
+                        atmosphere = atmosphere,
                         currentSongMid = playback.song?.mid,
                         isPlaying = playback.isPlaying,
                         isSongLiked = { s -> likedOverrides[s.mid] ?: s.isLiked },
@@ -267,6 +300,7 @@ fun OnduneApp(
                         onOpenCollection = ::navigateCollection,
                         onOpenBrowse = { navController.navigate("browse") },
                         onOpenSearch = { navController.navigate("search") },
+                        onOpenAccount = { navController.navigate("account") },
                         onToggleThemeWithReveal = { origin ->
                             val snap = captureViewSnapshot(rootView)
                             val next = if (palette.isDark) AppThemeMode.LIGHT else AppThemeMode.DARK
@@ -285,10 +319,12 @@ fun OnduneApp(
                     LibraryScreen(
                         viewModel = vm,
                         authState = authState,
+                        atmosphere = atmosphere,
                         useMockData = useMockData,
                         libraryVersion = libraryVersion,
                         bottomPadding = contentBottomPadding,
                         onMessage = appViewModel::emitMessage,
+                        onRefreshProfile = appViewModel::refreshAccountProfile,
                         onOpenCollection = ::navigateCollection,
                         onOpenArtist = ::navigateArtist,
                         onOpenDownloads = { navController.navigate("downloads") },
@@ -481,6 +517,15 @@ fun OnduneApp(
                 }
             }
 
+            if (backdropScrimAlpha > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = backdropScrimAlpha))
+                )
+            }
+            }
+
             // Full-Screen Immersive Player Overlay
             FullPlayerOverlay(
                 visible = fullPlayerOpen,
@@ -493,7 +538,10 @@ fun OnduneApp(
                 lyricOffsetMs = lyricOffsetMs,
                 showTranslation = uiPrefs.showTranslation,
                 showRomanization = uiPrefs.showRomanization,
-                onDismiss = { fullPlayerOpen = false },
+                onDismiss = {
+                    fullPlayerOpen = false
+                    playerDragFraction = 0f
+                },
                 onTogglePlayPause = appViewModel::togglePlayPause,
                 onSkipNext = appViewModel::skipNext,
                 onSkipPrevious = appViewModel::skipPrevious,
@@ -519,6 +567,7 @@ fun OnduneApp(
                 onAdjustLyricOffset = appViewModel::adjustLyricOffset,
                 onResetLyricOffset = appViewModel::resetLyricOffset,
                 onRetryLyrics = appViewModel::reloadCurrentLyrics,
+                onDragProgressChanged = { playerDragFraction = it },
             )
 
             // True Screen-Snapshot Circular Ripple Theme Reveal
@@ -616,6 +665,7 @@ fun OnduneApp(
                 song = cSong,
                 state = commentsState,
                 onLoadMore = { appViewModel.loadMoreComments(cSong) },
+                onRetry = { appViewModel.loadComments(cSong) },
                 onDismiss = { commentsSong = null },
             )
         }

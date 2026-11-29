@@ -252,14 +252,34 @@ internal class RemoteCatalog @Inject constructor(
 
     suspend fun comments(song: Song, page: Int, pageSize: Int): Page<Comment> {
         offset(page, pageSize)
+        val safeSize = pageSize.coerceIn(1, 25)
+        // Primary: QQ Music H5 comment API (returns both 热门评论 + 最新评论 in one call)
+        val h5Result = runCatching {
+            val root = web.songComments(song.id, page - 1, safeSize)
+            val hot = if (page == 1) {
+                root.obj("hot_comment")?.array("commentlist").objects().mapNotNull { it.comment() }
+            } else emptyList()
+            val latestObj = root.obj("comment")
+            val latest = latestObj?.array("commentlist").objects().mapNotNull { it.comment() }
+            val merged = (hot + latest).distinctBy { it.id }
+            val total = latestObj?.long("commenttotal")
+            val hasMore = latest.size >= safeSize
+            Page(merged, if (hasMore) page + 1 else null)
+        }.getOrNull()
+        if (h5Result != null && h5Result.items.isNotEmpty()) {
+            return h5Result
+        }
+
+        // Secondary: music.globalComment.CommentRead / GetNewCommentList (strictly PageSize <= 25!)
         val body = call("music.globalComment.CommentRead", "GetNewCommentList") {
             put("BizType", 1)
             put("BizId", song.id.toString())
             put("PageNum", page - 1)
-            put("PageSize", pageSize)
+            put("PageSize", safeSize)
             put("LastCommentSeqNo", "")
-        }.obj("CommentList") ?: invalidResponse()
-        return body.rows("Comments").mapNotNull { it.comment() }.page(page, pageSize, body.long("Total"), body.flag("HasMore"))
+        }.obj("CommentList") ?: return h5Result ?: Page(emptyList(), null)
+        val items = body.array("Comments").objects().mapNotNull { it.comment() }
+        return items.page(page, safeSize, body.long("Total"), body.flag("HasMore"))
     }
 
     private suspend fun call(module: String, method: String, fields: JsonObjectBuilder.() -> Unit = {}) =

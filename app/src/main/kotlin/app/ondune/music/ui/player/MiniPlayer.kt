@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.ondune.music.core.model.PlaybackState
+import app.ondune.music.ui.graphics.AnimatedEqualizerBars
 import app.ondune.music.ui.graphics.ArtworkAtmosphere
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.graphics.exponentialRubberBand
@@ -185,14 +186,27 @@ fun FloatingMiniPlayer(
                     .padding(start = 8.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OnduneArtwork(
-                    url = song.coverUrl,
-                    contentDescription = song.title,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .shadow(4.dp, RoundedCornerShape(12.dp)),
-                    shape = RoundedCornerShape(12.dp),
-                )
+                Box(modifier = Modifier.size(44.dp)) {
+                    OnduneArtwork(
+                        url = song.coverUrl,
+                        contentDescription = song.title,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .shadow(4.dp, RoundedCornerShape(12.dp)),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    if (playback.isPlaying) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black.copy(alpha = 0.28f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AnimatedEqualizerBars(isPlaying = true, color = Color.White)
+                        }
+                    }
+                }
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

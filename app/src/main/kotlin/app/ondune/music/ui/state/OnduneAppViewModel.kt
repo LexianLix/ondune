@@ -178,7 +178,7 @@ class OnduneAppViewModel @Inject constructor(
     fun loadComments(song: Song) {
         viewModelScope.launch {
             _commentsState.value = CommentsUiState(songMid = song.mid, loading = true)
-            runCatching { songDetailRepository.comments(song, page = 1, pageSize = 30) }
+            runCatching { songDetailRepository.comments(song, page = 1, pageSize = 20) }
                 .onSuccess { page ->
                     _commentsState.value = CommentsUiState(
                         songMid = song.mid,
@@ -203,7 +203,7 @@ class OnduneAppViewModel @Inject constructor(
         if (current.loadingMore || current.songMid != song.mid) return
         viewModelScope.launch {
             _commentsState.value = current.copy(loadingMore = true)
-            runCatching { songDetailRepository.comments(song, page = next, pageSize = 30) }
+            runCatching { songDetailRepository.comments(song, page = next, pageSize = 20) }
                 .onSuccess { page ->
                     _commentsState.value = _commentsState.value.copy(
                         loadingMore = false,
@@ -392,6 +392,17 @@ class OnduneAppViewModel @Inject constructor(
 
     fun setShowTranslation(show: Boolean) = uiPreferencesStore.setShowTranslation(show)
     fun setShowRomanization(show: Boolean) = uiPreferencesStore.setShowRomanization(show)
+
+    fun refreshAccountProfile() {
+        viewModelScope.launch {
+            runCatching { authRepository.refresh() }
+                .onSuccess { profile ->
+                    _libraryVersion.value += 1
+                    emitMessage("已同步账号资料：${profile.name}")
+                }
+                .onFailure { emitMessage(it.toFriendlyMessage()) }
+        }
+    }
 
     fun emitMessage(text: String) {
         _messages.tryEmit(text)
