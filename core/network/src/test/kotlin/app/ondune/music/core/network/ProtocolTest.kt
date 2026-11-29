@@ -80,4 +80,34 @@ class ProtocolTest {
             MusicSession.fromCookie("uin=1234; qm_keyst=V2_key\r\nX-Injection: yes")
         }
     }
+
+    @Test fun lyricsFiltersPlaceholderSlashesAndPreservesTrailingText() {
+        val lyrics = Lyrics.decode(
+            primary = null,
+            fallback = "[00:01.00]Hello\r\n[00:03.00]World",
+            translation = "[00:01.00]//\r\n[00:03.00]世界",
+            romanization = "[00:01.00]//\r\n[00:03.00]shijie",
+        )
+        assertEquals(2, lyrics.lines.size)
+        assertNull(lyrics.lines[0].translation)
+        assertNull(lyrics.lines[0].romanization)
+        assertEquals("世界", lyrics.lines[1].translation)
+        assertEquals("shijie", lyrics.lines[1].romanization)
+    }
+
+    @Test fun sessionPersistsEnrichedProfileAndNormalizesAvatarUrl() {
+        val base = MusicSession.fromCookie("musicid=123456; musickey=V2_key")
+        val enriched = base.withProfile(
+            profile = app.ondune.music.core.model.UserProfile(
+                id = "123456",
+                name = "音潋测试",
+                avatarUrl = "https://y.gtimg.cn/music/photo_new/T001.jpg",
+            ),
+            euin = "oK4z7e6i",
+        )
+        assertEquals("音潋测试", enriched.nickName)
+        assertEquals("https://y.gtimg.cn/music/photo_new/T001.jpg", enriched.avatarUrl)
+        assertEquals("oK4z7e6i", enriched.encryptedId)
+        assertEquals("音潋测试", enriched.profile().name)
+    }
 }

@@ -28,10 +28,27 @@ internal class AccountRepository @Inject constructor(
     private val started = scope.launch {
         try {
             credentials = vault.load()
-            mutableState.value = credentials?.let {
+            val loaded = credentials
+            mutableState.value = loaded?.let {
                 if (it.expiresAtMs?.let { expiry -> expiry <= System.currentTimeMillis() } == true)
                     AuthState.Expired else AuthState.SignedIn(it.profile())
             } ?: AuthState.SignedOut
+
+            // Auto-hydrate missing real nickname & avatar for already-signed-in sessions
+            if (loaded != null && mutableState.value is AuthState.SignedIn &&
+                (loaded.nickName.isNullOrBlank() || loaded.avatarUrl.isNullOrBlank())
+            ) {
+                scope.launch {
+                    runCatching { login.resolveProfileWithEuin(loaded) }.onSuccess { (profile, euin) ->
+                        val enriched = loaded.withProfile(profile, euin)
+                        mutex.withLock {
+                            if (credentials?.id == loaded.id) {
+                                save(enriched, enriched.profile())
+                            }
+                        }
+                    }
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -55,8 +72,10 @@ internal class AccountRepository @Inject constructor(
         val result = login.poll(active)
         if (result.credentials != null) {
             val session = checkNotNull(result.credentials)
-            val resolvedProfile = runCatching { login.profile(session) }.getOrElse { session.profile() }
-            save(session, resolvedProfile)
+            val (resolvedProfile, euin) = runCatching { login.resolveProfileWithEuin(session) }
+                .getOrElse { session.profile() to session.encryptedId }
+            val enriched = session.withProfile(resolvedProfile, euin)
+            save(enriched, enriched.profile())
         }
         if (result.status in setOf(QrLoginStatus.COMPLETED, QrLoginStatus.EXPIRED, QrLoginStatus.CANCELLED)) attempt = null
         present.copy(status = result.status).also { displayed = it }
@@ -84,11 +103,13 @@ internal class AccountRepository @Inject constructor(
         } catch (e: IllegalArgumentException) {
             fail(FailureKind.SIGN_IN_REQUIRED, e.message ?: "请输入有效的手机号与验证码")
         }
-        val profile = runCatching { login.profile(session) }.getOrElse { session.profile() }
-        save(session, profile)
+        val (profile, euin) = runCatching { login.resolveProfileWithEuin(session) }
+            .getOrElse { session.profile() to session.encryptedId }
+        val enriched = session.withProfile(profile, euin)
+        save(enriched, enriched.profile())
         attempt = null
         displayed = null
-        profile
+        enriched.profile()
     }
 
     override suspend fun importCookie(cookie: String): UserProfile = locked {
@@ -97,16 +118,23 @@ internal class AccountRepository @Inject constructor(
         } catch (_: IllegalArgumentException) {
             fail(FailureKind.SIGN_IN_REQUIRED, "Cookie 缺少有效的账号 ID 或 musickey")
         }
-        val profile = login.profile(session)
-        save(session, profile)
+        val (profile, euin) = runCatching { login.resolveProfileWithEuin(session) }
+            .getOrElse { session.profile() to session.encryptedId }
+        val enriched = session.withProfile(profile, euin)
+        save(enriched, enriched.profile())
         attempt = null
         displayed = null
-        profile
+        enriched.profile()
     }
 
     override suspend fun refresh(): UserProfile = locked {
         val current = credentials ?: fail(FailureKind.SIGN_IN_REQUIRED, "请先登录 QQ 音乐")
-        renew(current).profile()
+        val renewed = runCatching { renew(current) }.getOrElse { current }
+        val (profile, euin) = runCatching { login.resolveProfileWithEuin(renewed) }
+            .getOrElse { renewed.profile() to renewed.encryptedId }
+        val enriched = renewed.withProfile(profile, euin)
+        save(enriched, enriched.profile())
+        enriched.profile()
     }
 
     override suspend fun signOut() = locked {

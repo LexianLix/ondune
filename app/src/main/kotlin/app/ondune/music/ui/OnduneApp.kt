@@ -3,6 +3,7 @@ package app.ondune.music.ui
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,9 +17,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -27,7 +31,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
@@ -46,7 +49,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,6 +64,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.ondune.music.core.model.Song
 import app.ondune.music.ui.graphics.ThemeRevealOverlay
+import app.ondune.music.ui.graphics.captureViewSnapshot
 import app.ondune.music.ui.graphics.rememberArtworkAtmosphere
 import app.ondune.music.ui.player.AudioFxSheet
 import app.ondune.music.ui.player.CommentsSheet
@@ -87,7 +93,6 @@ import app.ondune.music.ui.state.OnduneAppViewModel
 import app.ondune.music.ui.state.SearchViewModel
 import app.ondune.music.ui.theme.AppThemeMode
 import app.ondune.music.ui.theme.OnduneColors
-import app.ondune.music.ui.theme.OnduneSprings
 import app.ondune.music.ui.theme.OnduneTheme
 import app.ondune.music.ui.theme.applePressable
 import dev.chrisbanes.haze.HazeState
@@ -97,13 +102,15 @@ import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
 import dev.chrisbanes.haze.materials.HazeMaterials
 import kotlinx.coroutines.delay
 
+/**
+ * MusicOne 2-Tab Split Liquid Glass Navigation (首页 + 我的) leaving generous spacious room for MiniPlayer!
+ */
 private enum class MainTab(
     val route: String,
     val label: String,
     val icon: ImageVector,
 ) {
     HOME("tab_home", "首页", Icons.Rounded.Home),
-    BROWSE("tab_browse", "发现", Icons.Rounded.Explore),
     LIBRARY("tab_library", "我的", Icons.Rounded.Person),
 }
 
@@ -114,8 +121,9 @@ private data class SongSheetRequest(
 )
 
 private data class ThemeRevealRequest(
+    val snapshot: ImageBitmap?,
     val origin: Offset,
-    val previousBackground: Color,
+    val fallbackBackground: Color,
 )
 
 @Composable
@@ -135,6 +143,7 @@ fun OnduneApp(
     val eqPresets by appViewModel.equalizerPresets.collectAsStateWithLifecycle()
     val ownedPlaylists by appViewModel.ownedPlaylists.collectAsStateWithLifecycle()
     val likedOverrides by appViewModel.likedOverrides.collectAsStateWithLifecycle()
+    val libraryVersion by appViewModel.libraryVersion.collectAsStateWithLifecycle()
 
     var fullPlayerOpen by remember { mutableStateOf(false) }
     var songSheetRequest by remember { mutableStateOf<SongSheetRequest?>(null) }
@@ -143,6 +152,8 @@ fun OnduneApp(
     var commentsSong by remember { mutableStateOf<Song?>(null) }
     var toastText by remember { mutableStateOf<String?>(null) }
     var themeReveal by remember { mutableStateOf<ThemeRevealRequest?>(null) }
+
+    val rootView = LocalView.current
 
     LaunchedEffect(Unit) {
         appViewModel.messages.collect { msg ->
@@ -162,12 +173,25 @@ fun OnduneApp(
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route
         val isMainTab = MainTab.entries.any { it.route == currentRoute }
+        val hideDockForForm = currentRoute == "account" || currentRoute == "settings"
 
         val hazeState = remember { HazeState() }
         val atmosphere by rememberArtworkAtmosphere(playback.song?.coverUrl)
 
+        val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val hasMiniPlayer = playback.song != null
-        val contentBottomPadding = if (isMainTab || hasMiniPlayer) 108.dp else 32.dp
+        val showDock = !fullPlayerOpen && !hideDockForForm && (isMainTab || hasMiniPlayer)
+        val contentBottomPadding = navBarInset + if (showDock) 104.dp else 32.dp
+
+        fun playOrExpand(list: List<Song>, index: Int, shuffle: Boolean = false) {
+            val tapped = list.getOrNull(index)
+            if (!shuffle && tapped != null && tapped.mid == playback.song?.mid) {
+                if (!playback.isPlaying) appViewModel.togglePlayPause()
+                fullPlayerOpen = true
+            } else {
+                appViewModel.playQueue(list, index, shuffle)
+            }
+        }
 
         fun navigateCollection(
             kind: CollectionKind,
@@ -196,7 +220,6 @@ fun OnduneApp(
         val currentLiked = currentSong?.let { likedOverrides[it.mid] ?: it.isLiked } ?: false
 
         Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
-            // Directional Spring Slide NavHost (source for real-time Haze liquid glass)
             NavHost(
                 navController = navController,
                 startDestination = MainTab.HOME.route,
@@ -208,9 +231,9 @@ fun OnduneApp(
                     val to = tabOrder(targetState.destination.route)
                     if (from >= 0 && to >= 0) {
                         val dir = if (to > from) 1 else -1
-                        slideInHorizontally(tween(300)) { dir * it / 5 } + fadeIn(tween(260))
+                        slideInHorizontally(tween(280)) { dir * it / 5 } + fadeIn(tween(240))
                     } else {
-                        slideInHorizontally(tween(320)) { it / 4 } + fadeIn(tween(240))
+                        slideInHorizontally(tween(300)) { it / 4 } + fadeIn(tween(220))
                     }
                 },
                 exitTransition = {
@@ -218,16 +241,16 @@ fun OnduneApp(
                     val to = tabOrder(targetState.destination.route)
                     if (from >= 0 && to >= 0) {
                         val dir = if (to > from) -1 else 1
-                        slideOutHorizontally(tween(260)) { dir * it / 6 } + fadeOut(tween(200))
+                        slideOutHorizontally(tween(240)) { dir * it / 6 } + fadeOut(tween(180))
                     } else {
-                        fadeOut(tween(200))
+                        fadeOut(tween(180))
                     }
                 },
                 popEnterTransition = {
-                    slideInHorizontally(tween(300)) { -it / 5 } + fadeIn(tween(240))
+                    slideInHorizontally(tween(280)) { -it / 5 } + fadeIn(tween(220))
                 },
                 popExitTransition = {
-                    slideOutHorizontally(tween(260)) { it / 4 } + fadeOut(tween(180))
+                    slideOutHorizontally(tween(240)) { it / 4 } + fadeOut(tween(180))
                 },
             ) {
                 composable(MainTab.HOME.route) {
@@ -238,30 +261,22 @@ fun OnduneApp(
                         isPlaying = playback.isPlaying,
                         isSongLiked = { s -> likedOverrides[s.mid] ?: s.isLiked },
                         bottomPadding = contentBottomPadding,
-                        onPlayQueue = { list, idx -> appViewModel.playQueue(list, idx) },
+                        onPlayOrExpand = { list, idx -> playOrExpand(list, idx) },
                         onToggleLike = appViewModel::toggleLike,
                         onSongMore = { song -> songSheetRequest = SongSheetRequest(song) },
                         onOpenCollection = ::navigateCollection,
+                        onOpenBrowse = { navController.navigate("browse") },
                         onOpenSearch = { navController.navigate("search") },
                         onToggleThemeWithReveal = { origin ->
+                            val snap = captureViewSnapshot(rootView)
                             val next = if (palette.isDark) AppThemeMode.LIGHT else AppThemeMode.DARK
-                            themeReveal = ThemeRevealRequest(origin = origin, previousBackground = palette.background)
+                            themeReveal = ThemeRevealRequest(
+                                snapshot = snap,
+                                origin = origin,
+                                fallbackBackground = palette.background,
+                            )
                             appViewModel.setThemeMode(next)
                         },
-                    )
-                }
-
-                composable(MainTab.BROWSE.route) {
-                    val vm: BrowseViewModel = hiltViewModel()
-                    BrowseScreen(
-                        viewModel = vm,
-                        currentSongMid = playback.song?.mid,
-                        isPlaying = playback.isPlaying,
-                        bottomPadding = contentBottomPadding,
-                        onPlayQueue = { list, idx -> appViewModel.playQueue(list, idx) },
-                        onSongMore = { song -> songSheetRequest = SongSheetRequest(song) },
-                        onOpenCollection = ::navigateCollection,
-                        onOpenArtist = ::navigateArtist,
                     )
                 }
 
@@ -271,6 +286,7 @@ fun OnduneApp(
                         viewModel = vm,
                         authState = authState,
                         useMockData = useMockData,
+                        libraryVersion = libraryVersion,
                         bottomPadding = contentBottomPadding,
                         onMessage = appViewModel::emitMessage,
                         onOpenCollection = ::navigateCollection,
@@ -278,6 +294,21 @@ fun OnduneApp(
                         onOpenDownloads = { navController.navigate("downloads") },
                         onOpenAccount = { navController.navigate("account") },
                         onOpenSettings = { navController.navigate("settings") },
+                    )
+                }
+
+                composable("browse") {
+                    val vm: BrowseViewModel = hiltViewModel()
+                    BrowseScreen(
+                        viewModel = vm,
+                        currentSongMid = playback.song?.mid,
+                        isPlaying = playback.isPlaying,
+                        bottomPadding = contentBottomPadding,
+                        onBack = { navController.popBackStack() },
+                        onPlayQueue = { list, idx -> playOrExpand(list, idx) },
+                        onSongMore = { song -> songSheetRequest = SongSheetRequest(song) },
+                        onOpenCollection = ::navigateCollection,
+                        onOpenArtist = ::navigateArtist,
                     )
                 }
 
@@ -289,7 +320,7 @@ fun OnduneApp(
                         isPlaying = playback.isPlaying,
                         bottomPadding = contentBottomPadding,
                         onBack = { navController.popBackStack() },
-                        onPlayQueue = { list, idx -> appViewModel.playQueue(list, idx) },
+                        onPlayQueue = { list, idx -> playOrExpand(list, idx) },
                         onSongMore = { song -> songSheetRequest = SongSheetRequest(song) },
                         onOpenCollection = ::navigateCollection,
                         onOpenArtist = ::navigateArtist,
@@ -330,7 +361,7 @@ fun OnduneApp(
                         isPlaying = playback.isPlaying,
                         bottomPadding = contentBottomPadding,
                         onBack = { navController.popBackStack() },
-                        onPlayQueue = { list, idx, shuffle -> appViewModel.playQueue(list, idx, shuffle) },
+                        onPlayOrExpand = { list, idx, shuffle -> playOrExpand(list, idx, shuffle) },
                         onSongMore = { song, showRemove, onRemove ->
                             songSheetRequest = SongSheetRequest(song, showRemove, onRemove)
                         },
@@ -352,7 +383,7 @@ fun OnduneApp(
                         isPlaying = playback.isPlaying,
                         bottomPadding = contentBottomPadding,
                         onBack = { navController.popBackStack() },
-                        onPlayQueue = { list, idx -> appViewModel.playQueue(list, idx) },
+                        onPlayOrExpand = { list, idx -> playOrExpand(list, idx) },
                         onSongMore = { song -> songSheetRequest = SongSheetRequest(song) },
                         onOpenAlbum = { albMid, albTitle, artistName, albCover ->
                             navigateCollection(CollectionKind.ALBUM, albMid, albTitle, artistName, albCover, false, false)
@@ -398,9 +429,9 @@ fun OnduneApp(
                 }
             }
 
-            // MusicOne-Inspired Split Floating Liquid-Glass Dock (ONE Sleek Bottom Row!)
+            // MusicOne Spacious Split Liquid-Glass Bottom Dock
             AnimatedVisibility(
-                visible = !fullPlayerOpen && (isMainTab || hasMiniPlayer),
+                visible = showDock,
                 enter = slideInVertically { it } + fadeIn(),
                 exit = slideOutVertically { it } + fadeOut(),
                 modifier = Modifier
@@ -427,7 +458,6 @@ fun OnduneApp(
                             modifier = Modifier.weight(1f),
                         )
                     } else if (isMainTab) {
-                        // Subtle idle liquid-glass capsule when queue is empty
                         IdleMiniCapsule(
                             hazeState = hazeState,
                             onClick = { navController.navigate("search") },
@@ -491,17 +521,18 @@ fun OnduneApp(
                 onRetryLyrics = appViewModel::reloadCurrentLyrics,
             )
 
-            // Circular Ripple Theme Reveal Overlay (inspired by NeriPlayer)
+            // True Screen-Snapshot Circular Ripple Theme Reveal
             val reveal = themeReveal
             if (reveal != null) {
                 ThemeRevealOverlay(
+                    snapshot = reveal.snapshot,
                     origin = reveal.origin,
-                    previousBgColor = reveal.previousBackground,
+                    fallbackColor = reveal.fallbackBackground,
                     onFinished = { themeReveal = null },
                 )
             }
 
-            // Floating Glass Toast Banner
+            // Floating Toast Banner
             AnimatedVisibility(
                 visible = toastText != null,
                 enter = slideInVertically { -it } + fadeIn(),
@@ -625,9 +656,6 @@ private fun IdleMiniCapsule(
     }
 }
 
-/**
- * MusicOne-inspired compact Liquid Glass Navigation Pill with a spring-gliding highlight bubble.
- */
 @OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 private fun SplitLiquidGlassNavCapsule(
@@ -638,11 +666,11 @@ private fun SplitLiquidGlassNavCapsule(
     val palette = OnduneColors.current
     val shape = RoundedCornerShape(22.dp)
     val style = if (palette.isDark) HazeMaterials.thin(palette.glassSurface) else HazeMaterials.ultraThin(palette.glassSurface)
-    val itemWidth = 46.dp
+    val itemWidth = 48.dp
     val selectedIndex = MainTab.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
     val indicatorOffset by animateDpAsState(
         targetValue = itemWidth * selectedIndex,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 520f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
         label = "navPillSlide",
     )
 
@@ -657,7 +685,6 @@ private fun SplitLiquidGlassNavCapsule(
             .padding(5.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        // Spring-gliding translucent pill indicator
         Box(
             modifier = Modifier
                 .offset(x = indicatorOffset)
@@ -681,7 +708,7 @@ private fun SplitLiquidGlassNavCapsule(
                         imageVector = tab.icon,
                         contentDescription = tab.label,
                         tint = if (selected) palette.accent else palette.textSecondary,
-                        modifier = Modifier.size(23.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,7 +54,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -66,7 +65,6 @@ import app.ondune.music.core.model.Playlist
 import app.ondune.music.ui.graphics.EditorialSectionHeader
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.graphics.SquareCoverCard
-import app.ondune.music.ui.graphics.StaggeredEntrance
 import app.ondune.music.ui.state.CollectionKind
 import app.ondune.music.ui.state.LibraryViewModel
 import app.ondune.music.ui.theme.OnduneColors
@@ -77,6 +75,7 @@ fun LibraryScreen(
     viewModel: LibraryViewModel,
     authState: AuthState,
     useMockData: Boolean,
+    libraryVersion: Long,
     bottomPadding: Dp,
     onMessage: (String) -> Unit,
     onOpenCollection: (CollectionKind, String, String, String, String?, Boolean, Boolean) -> Unit,
@@ -85,6 +84,10 @@ fun LibraryScreen(
     onOpenAccount: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    LaunchedEffect(libraryVersion) {
+        if (libraryVersion > 0L) viewModel.refresh()
+    }
+
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val recents by viewModel.recentPlays.collectAsStateWithLifecycle()
     val palette = OnduneColors.current
@@ -103,8 +106,7 @@ fun LibraryScreen(
         contentPadding = PaddingValues(bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        // MusicOne-style Header: Huge bold "我的" + crisp Settings button
-        item {
+        item("lib_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -122,7 +124,7 @@ fun LibraryScreen(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(palette.surfaceElevated.copy(alpha = 0.85f))
+                        .background(palette.surfaceElevated)
                         .applePressable(pressedScale = 0.88f, onClick = onOpenSettings),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -131,166 +133,160 @@ fun LibraryScreen(
             }
         }
 
-        // MusicOne Profile Strip
-        item {
-            StaggeredEntrance(index = 0) {
-                Row(
+        // Profile Strip
+        item("lib_profile") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .applePressable(pressedScale = 0.98f, onClick = onOpenAccount)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .applePressable(pressedScale = 0.98f, onClick = onOpenAccount)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .size(58.dp)
+                        .clip(CircleShape)
+                        .background(palette.surfaceElevated)
+                        .border(0.6.dp, palette.glassBorder, CircleShape),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(58.dp)
-                            .clip(CircleShape)
-                            .background(palette.surfaceElevated)
-                            .border(0.6.dp, palette.glassBorder, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (signedIn != null && !signedIn.user.avatarUrl.isNullOrBlank()) {
-                            OnduneArtwork(
-                                url = signedIn.user.avatarUrl,
-                                contentDescription = signedIn.user.name,
-                                shape = CircleShape,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.accent, modifier = Modifier.size(28.dp))
-                        }
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = signedIn?.user?.name ?: "点击登录 QQ 音乐",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = palette.textPrimary,
+                    if (signedIn != null && !signedIn.user.avatarUrl.isNullOrBlank()) {
+                        OnduneArtwork(
+                            url = signedIn.user.avatarUrl,
+                            contentDescription = signedIn.user.name,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxSize(),
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = when {
-                                signedIn != null && !useMockData -> "QQ 音乐 · 已连接"
-                                useMockData -> "演示曲库模式 · 点此登录真实账号"
-                                else -> "支持手机号验证码 / QQ / 微信扫码"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary,
-                        )
+                    } else {
+                        Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.accent, modifier = Modifier.size(28.dp))
                     }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = signedIn?.user?.name ?: "点击登录 QQ 音乐",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = when {
+                            signedIn != null && !useMockData -> "QQ 音乐 · 已同步账号"
+                            useMockData -> "演示曲库模式 · 点击登录真实账号"
+                            else -> "支持手机号验证码 / QQ / 微信扫码"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
                 }
             }
         }
 
-        // MusicOne Signature 3D Stacked "我喜欢" Hero Card Deck!
-        item {
-            StaggeredEntrance(index = 1) {
+        // Mathematically flush 3D Stacked "我喜欢" Hero Deck (never overflows horizontal margins!)
+        item("lib_liked_deck") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(222.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                // Back layer 2 (peeking right 20dp, centered vertically)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    contentAlignment = Alignment.CenterStart,
+                        .padding(start = 24.dp, top = 18.dp, bottom = 18.dp)
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF7B6CE6), Color(0xFF3E3170))))
+                )
+                // Mid layer 1 (peeking right 10dp, centered vertically)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 10.dp, top = 9.dp, bottom = 9.dp)
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF8C6FB8), Color(0xFF28273F))))
+                )
+                // Foreground Hero Card
+                val heroShape = RoundedCornerShape(26.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 20.dp)
+                        .fillMaxSize()
+                        .shadow(16.dp, heroShape, ambientColor = Color.Black.copy(alpha = 0.28f))
+                        .clip(heroShape)
+                        .background(Color(0xFF191C26))
+                        .applePressable(pressedScale = 0.97f) {
+                            onOpenCollection(
+                                CollectionKind.LIKED,
+                                "liked",
+                                "我喜欢",
+                                "${state.likedCount} 首歌曲",
+                                likedHeroCover,
+                                false,
+                                false,
+                            )
+                        },
                 ) {
-                    // Back peeking card layer 2
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .height(220.dp)
-                            .offset(x = 24.dp)
-                            .graphicsLayer { scaleY = 0.86f }
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(
-                                Brush.linearGradient(listOf(Color(0xFF6B5CE7), Color(0xFF392B68)))
-                            )
+                    OnduneArtwork(
+                        url = likedHeroCover,
+                        contentDescription = "我喜欢",
+                        shape = heroShape,
+                        borderWidth = 0.dp,
+                        modifier = Modifier.fillMaxSize(),
                     )
-                    // Mid peeking card layer 1
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .height(220.dp)
-                            .offset(x = 12.dp)
-                            .graphicsLayer { scaleY = 0.93f }
-                            .clip(RoundedCornerShape(24.dp))
+                            .fillMaxSize()
                             .background(
-                                Brush.linearGradient(listOf(Color(0xFF8C66B8), Color(0xFF28263C)))
-                            )
-                    )
-                    // Main Foreground "我喜欢" Hero Card
-                    val heroShape = RoundedCornerShape(26.dp)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .height(228.dp)
-                            .shadow(18.dp, heroShape, ambientColor = Color.Black.copy(alpha = 0.3f))
-                            .clip(heroShape)
-                            .background(Color(0xFF191C26))
-                            .applePressable(pressedScale = 0.97f) {
-                                onOpenCollection(
-                                    CollectionKind.LIKED,
-                                    "liked",
-                                    "我喜欢",
-                                    "${state.likedCount} 首歌曲",
-                                    likedHeroCover,
-                                    false,
-                                    false,
+                                Brush.verticalGradient(
+                                    0.0f to Color.Black.copy(alpha = 0.12f),
+                                    0.52f to Color.Black.copy(alpha = 0.22f),
+                                    1.0f to Color.Black.copy(alpha = 0.80f),
                                 )
-                            },
+                            )
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        OnduneArtwork(
-                            url = likedHeroCover,
-                            contentDescription = "我喜欢",
-                            shape = heroShape,
-                            borderWidth = 0.dp,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        Column {
+                            Text(
+                                text = "我喜欢",
+                                style = MaterialTheme.typography.displaySmall.copy(fontSize = 30.sp, fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "${state.likedCount} 首歌曲",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.84f),
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.0f to Color.Black.copy(alpha = 0.12f),
-                                        0.55f to Color.Black.copy(alpha = 0.24f),
-                                        1.0f to Color.Black.copy(alpha = 0.80f),
-                                    )
-                                )
-                        )
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .padding(20.dp),
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .shadow(8.dp, CircleShape),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Column {
-                                Text(
-                                    text = "我喜欢",
-                                    style = MaterialTheme.typography.displaySmall.copy(fontSize = 30.sp, fontWeight = FontWeight.ExtraBold),
-                                    color = Color.White,
-                                )
-                                Text(
-                                    text = "${state.likedCount} 首歌曲",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.82f),
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White)
-                                    .shadow(8.dp, CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "播放我喜欢",
-                                    tint = Color(0xFF111318),
-                                    modifier = Modifier.size(28.dp),
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "打开我喜欢",
+                                tint = Color(0xFF111318),
+                                modifier = Modifier.size(28.dp),
+                            )
                         }
                     }
                 }
@@ -298,151 +294,150 @@ fun LibraryScreen(
         }
 
         // Quick Pills (Recent Plays + Offline Cache)
-        item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
+        item("lib_quick_pills") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(palette.surfaceElevated)
-                            .applePressable(pressedScale = 0.94f) {
-                                onOpenCollection(
-                                    CollectionKind.RECENT,
-                                    "recent",
-                                    "最近播放",
-                                    "${recents.size} 首记录",
-                                    recents.firstOrNull()?.song?.coverUrl,
-                                    false,
-                                    false,
-                                )
-                            }
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.History, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("最近播放 · ${recents.size}", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
-                    }
-                }
-                item {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(palette.surfaceElevated)
-                            .applePressable(pressedScale = 0.94f, onClick = onOpenDownloads)
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.DownloadDone, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("离线缓存", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
-                    }
-                }
-            }
-        }
-
-        // MusicOne "我的歌单" Section with Animated Pill Tabs (创建 N / 收藏 N)
-        item {
-            StaggeredEntrance(index = 2) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "我的歌单",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = palette.textPrimary,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(palette.surfaceElevated)
-                                .applePressable(pressedScale = 0.88f) { showCreateDialog = true },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "新建歌单", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        MusicOneTabPill(
-                            label = "创建 ${state.ownPlaylists.size}",
-                            selected = activePlaylistTab == 0,
-                            onClick = { activePlaylistTab = 0 },
-                            modifier = Modifier.weight(1f),
-                        )
-                        MusicOneTabPill(
-                            label = "收藏 ${state.collectedPlaylists.size}",
-                            selected = activePlaylistTab == 1,
-                            onClick = { activePlaylistTab = 1 },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    AnimatedContent(
-                        targetState = activePlaylistTab,
-                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
-                        label = "playlistTabSwitch",
-                    ) { tab ->
-                        val itemsList = if (tab == 0) state.ownPlaylists else state.collectedPlaylists
-                        if (itemsList.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(palette.surfaceElevated)
-                                    .applePressable { if (tab == 0) showCreateDialog = true }
-                                    .padding(24.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = if (tab == 0) "轻点创建一个专属歌单" else "暂无收藏歌单，去首页逛逛吧",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.textSecondary,
-                                )
-                            }
-                        } else {
-                            PlaylistTwoColumnGrid(
-                                playlists = itemsList,
-                                onOpen = { pl ->
-                                    onOpenCollection(
-                                        CollectionKind.PLAYLIST,
-                                        pl.id,
-                                        pl.title,
-                                        pl.description.ifBlank { "${pl.trackCount} 首" },
-                                        pl.coverUrl,
-                                        tab == 0,
-                                        tab == 1,
-                                    )
-                                },
-                                onSecondaryAction = { pl ->
-                                    if (tab == 0) viewModel.deletePlaylist(pl, onMessage)
-                                    else viewModel.uncollectPlaylist(pl, onMessage)
-                                },
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.surfaceElevated)
+                        .applePressable(pressedScale = 0.95f) {
+                            onOpenCollection(
+                                CollectionKind.RECENT,
+                                "recent",
+                                "最近播放",
+                                "${recents.size} 首记录",
+                                recents.firstOrNull()?.song?.coverUrl,
+                                false,
+                                false,
                             )
                         }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(Icons.Rounded.History, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("最近播放 · ${recents.size}", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.surfaceElevated)
+                        .applePressable(pressedScale = 0.95f, onClick = onOpenDownloads)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(Icons.Rounded.DownloadDone, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("离线缓存", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                }
+            }
+        }
+
+        // "我的歌单" Section
+        item("lib_playlists") {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "我的歌单",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = palette.textPrimary,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(palette.surfaceElevated)
+                            .applePressable(pressedScale = 0.88f) { showCreateDialog = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "新建歌单", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MusicOneTabPill(
+                        label = "创建 ${state.ownPlaylists.size}",
+                        selected = activePlaylistTab == 0,
+                        onClick = { activePlaylistTab = 0 },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MusicOneTabPill(
+                        label = "收藏 ${state.collectedPlaylists.size}",
+                        selected = activePlaylistTab == 1,
+                        onClick = { activePlaylistTab = 1 },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                AnimatedContent(
+                    targetState = activePlaylistTab,
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
+                    label = "playlistTabSwitch",
+                ) { tab ->
+                    val itemsList = if (tab == 0) state.ownPlaylists else state.collectedPlaylists
+                    if (itemsList.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(palette.surfaceElevated)
+                                .applePressable { if (tab == 0) showCreateDialog = true }
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (tab == 0) "轻点创建一个专属歌单" else "暂无收藏歌单，去首页逛逛吧",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textSecondary,
+                            )
+                        }
+                    } else {
+                        PlaylistTwoColumnGrid(
+                            playlists = itemsList,
+                            onOpen = { pl ->
+                                onOpenCollection(
+                                    CollectionKind.PLAYLIST,
+                                    pl.id,
+                                    pl.title,
+                                    pl.description.ifBlank { "${pl.trackCount} 首" },
+                                    pl.coverUrl,
+                                    tab == 0,
+                                    tab == 1,
+                                )
+                            },
+                            onSecondaryAction = { pl ->
+                                if (tab == 0) viewModel.deletePlaylist(pl, onMessage)
+                                else viewModel.uncollectPlaylist(pl, onMessage)
+                            },
+                        )
                     }
                 }
             }
         }
 
-        // Collected Albums
         if (state.collectedAlbums.isNotEmpty()) {
-            item {
+            item("lib_albums") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     EditorialSectionHeader(title = "收藏专辑")
                     LazyRow(
@@ -472,9 +467,8 @@ fun LibraryScreen(
             }
         }
 
-        // Followed Artists
         if (state.followedArtists.isNotEmpty()) {
-            item {
+            item("lib_artists") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     EditorialSectionHeader(title = "关注歌手")
                     LazyRow(

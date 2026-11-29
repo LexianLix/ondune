@@ -17,7 +17,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +37,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,12 +66,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,7 +98,6 @@ import app.ondune.music.ui.graphics.CoverArtworkPreviewDialog
 import app.ondune.music.ui.graphics.FluidAuroraBackground
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.graphics.OnduneWaveformSlider
-import app.ondune.music.ui.graphics.exponentialRubberBand
 import app.ondune.music.ui.state.LyricsUiState
 import app.ondune.music.ui.theme.MotionQuality
 import app.ondune.music.ui.theme.OnduneSprings
@@ -105,7 +106,9 @@ import app.ondune.music.ui.theme.artistLine
 import app.ondune.music.ui.theme.formatDurationMs
 import app.ondune.music.ui.theme.shortLabel
 import app.ondune.music.ui.theme.toFriendlyMessage
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class FullPlayerPageMode { ARTWORK, LYRICS, QUEUE }
@@ -146,8 +149,8 @@ fun FullPlayerOverlay(
 ) {
     AnimatedVisibility(
         visible = visible && playback.song != null,
-        enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(360)) + fadeIn(tween(220)),
-        exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(290)) + fadeOut(tween(180)),
+        enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(340)) + fadeIn(tween(220)),
+        exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(280)) + fadeOut(tween(180)),
     ) {
         val song = playback.song ?: return@AnimatedVisibility
         var mode by remember { mutableStateOf(FullPlayerPageMode.ARTWORK) }
@@ -165,7 +168,7 @@ fun FullPlayerOverlay(
             }
         }
 
-        val cornerRadius = ((dragOffsetY.value / 260f).coerceIn(0f, 1f) * 36f).dp
+        val cornerRadius = ((dragOffsetY.value / 240f).coerceIn(0f, 1f) * 36f).dp
         val dismissScale = 1f - ((dragOffsetY.value / 2200f).coerceIn(0f, 0.06f))
 
         Box(
@@ -178,7 +181,6 @@ fun FullPlayerOverlay(
                 }
                 .clip(RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius))
         ) {
-            // Live 5-point AGSL Hyper Fluid Aurora Backdrop
             FluidAuroraBackground(
                 atmosphere = atmosphere,
                 isPlaying = playback.isPlaying,
@@ -186,7 +188,6 @@ fun FullPlayerOverlay(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // Serene velvet scrim
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -213,7 +214,7 @@ fun FullPlayerOverlay(
                             detectVerticalDragGestures(
                                 onDragEnd = {
                                     scope.launch {
-                                        if (dragOffsetY.value > 200f) {
+                                        if (dragOffsetY.value > 180f) {
                                             onDismiss()
                                             dragOffsetY.snapTo(0f)
                                         } else {
@@ -239,12 +240,12 @@ fun FullPlayerOverlay(
                             .width(40.dp)
                             .height(4.5.dp)
                             .clip(RoundedCornerShape(3.dp))
-                            .background(Color.White.copy(alpha = 0.38f))
+                            .background(Color.White.copy(alpha = 0.40f))
                             .applePressable(onClick = onDismiss)
                     )
                 }
 
-                // Upper Stage: Artwork / Lyrics / Queue
+                // Upper Stage: HorizontalPager Artwork / Lyrics / Queue
                 AnimatedContent(
                     targetState = mode,
                     transitionSpec = {
@@ -256,8 +257,10 @@ fun FullPlayerOverlay(
                 ) { currentMode ->
                     when (currentMode) {
                         FullPlayerPageMode.ARTWORK -> {
-                            ArtworkHeroStage(
+                            ArtworkPagerHeroStage(
                                 song = song,
+                                queue = playback.queue.ifEmpty { listOf(song) },
+                                queueIndex = playback.queueIndex.coerceAtLeast(0),
                                 isPlaying = playback.isPlaying,
                                 isLiked = isLiked,
                                 atmosphere = atmosphere,
@@ -265,25 +268,11 @@ fun FullPlayerOverlay(
                                 onOpenMore = { onOpenMoreSheet(song) },
                                 onOpenLyrics = { mode = FullPlayerPageMode.LYRICS },
                                 onOpenCoverPreview = { showCoverPreview = true },
-                                onSkipNext = onSkipNext,
-                                onSkipPrevious = onSkipPrevious,
+                                onSelectQueueIndex = onJumpToQueueIndex,
                                 onNavigateArtist = {
                                     song.artists.firstOrNull()?.mid?.let { mid ->
                                         onDismiss()
                                         onNavigateArtist(mid)
-                                    }
-                                },
-                                onPullDown = { delta ->
-                                    scope.launch { dragOffsetY.snapTo((dragOffsetY.value + delta).coerceAtLeast(0f)) }
-                                },
-                                onPullEnd = {
-                                    scope.launch {
-                                        if (dragOffsetY.value > 200f) {
-                                            onDismiss()
-                                            dragOffsetY.snapTo(0f)
-                                        } else {
-                                            dragOffsetY.animateTo(0f, OnduneSprings.SheetExpand)
-                                        }
                                     }
                                 },
                             )
@@ -337,8 +326,7 @@ fun FullPlayerOverlay(
                     }
                 }
 
-                // Persistent MusicOne + NeriPlayer Waveform Slider & 5-Button Transport Controls
-                // Stays right at hand on BOTH Artwork and Lyrics screens!
+                // Persistent Waveform Slider & 5-Button Transport Row
                 if (mode != FullPlayerPageMode.QUEUE) {
                     val safeDuration = playback.durationMs.coerceAtLeast(1L)
                     val liveFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
@@ -398,13 +386,11 @@ fun FullPlayerOverlay(
 
                         Spacer(Modifier.height(10.dp))
 
-                        // MusicOne Clean 5-Button Transport Row: [Quality] [Prev] [Play/Pause] [Next] [Repeat]
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // Quality Pill
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
@@ -487,7 +473,6 @@ fun FullPlayerOverlay(
                     }
                 }
 
-                // Bottom Minimal Dock
                 FullPlayerBottomDock(
                     activeMode = mode,
                     hasSleepTimer = playback.sleepRemainingMs != null,
@@ -514,9 +499,14 @@ fun FullPlayerOverlay(
     }
 }
 
+/**
+ * Queue-synced HorizontalPager album art showcase with smooth 3D depth scale & rotation interpolation!
+ */
 @Composable
-private fun ArtworkHeroStage(
+private fun ArtworkPagerHeroStage(
     song: Song,
+    queue: List<Song>,
+    queueIndex: Int,
     isPlaying: Boolean,
     isLiked: Boolean,
     atmosphere: ArtworkAtmosphere,
@@ -524,21 +514,39 @@ private fun ArtworkHeroStage(
     onOpenMore: () -> Unit,
     onOpenLyrics: () -> Unit,
     onOpenCoverPreview: () -> Unit,
-    onSkipNext: () -> Unit,
-    onSkipPrevious: () -> Unit,
+    onSelectQueueIndex: (Int) -> Unit,
     onNavigateArtist: () -> Unit,
-    onPullDown: (Float) -> Unit,
-    onPullEnd: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
+    val safeIndex = queueIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(initialPage = safeIndex) { queue.size.coerceAtLeast(1) }
+
+    // Sync external track changes -> smooth pager slide
+    LaunchedEffect(safeIndex, queue.size) {
+        if (safeIndex != pagerState.currentPage && safeIndex < pagerState.pageCount) {
+            pagerState.animateScrollToPage(safeIndex)
+        }
+    }
+
+    // Sync user swipe on pager -> switch track
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                if (settled != safeIndex && settled in queue.indices) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelectQueueIndex(settled)
+                }
+            }
+    }
+
     val coverScale by animateFloatAsState(
         targetValue = if (isPlaying) 1.0f else 0.85f,
         animationSpec = OnduneSprings.CoverLift,
         label = "coverLift",
     )
     val coverShadow by animateDpAsState(
-        targetValue = if (isPlaying) 32.dp else 12.dp,
+        targetValue = if (isPlaying) 30.dp else 12.dp,
         label = "coverShadow",
     )
     val heartScale by animateFloatAsState(
@@ -547,94 +555,69 @@ private fun ArtworkHeroStage(
         label = "heartBounce",
     )
 
-    // Horizontal swipe on cover to skip songs with 3D tilt!
-    val swipeX = remember { Animatable(0f) }
-    var rawSwipeX by remember { mutableFloatStateOf(0f) }
-
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 26.dp),
+        modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 36.dp),
+            pageSpacing = 18.dp,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragEnd = onPullEnd,
-                        onDragCancel = onPullEnd,
-                        onVerticalDrag = { _, delta -> onPullDown(delta) },
-                    )
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            OnduneArtwork(
-                url = song.coverUrl,
-                contentDescription = song.title,
-                shape = RoundedCornerShape(22.dp),
-                borderWidth = 0.8.dp,
-                borderColor = Color.White.copy(alpha = 0.22f),
-                modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .aspectRatio(1f)
-                    .graphicsLayer {
-                        scaleX = coverScale
-                        scaleY = coverScale
-                        translationX = swipeX.value
-                        rotationZ = (swipeX.value / 42f).coerceIn(-6f, 6f)
-                    }
-                    .shadow(
-                        elevation = coverShadow,
-                        shape = RoundedCornerShape(22.dp),
-                        ambientColor = atmosphere.accent.copy(alpha = 0.65f),
-                        spotColor = Color.Black.copy(alpha = 0.7f),
-                    )
-                    .pointerInput(song.mid) {
-                        detectTapGestures(
-                            onTap = { onOpenLyrics() },
-                            onLongPress = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onOpenCoverPreview()
-                            },
+                .fillMaxWidth(),
+        ) { page ->
+            val pageSong = queue.getOrNull(page) ?: song
+            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
+            val absOff = abs(pageOffset)
+            val depthScale = (1f - absOff * 0.14f) * (if (page == pagerState.currentPage) coverScale else 0.88f)
+            val depthAlpha = 1f - absOff * 0.42f
+
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                OnduneArtwork(
+                    url = pageSong.coverUrl,
+                    contentDescription = pageSong.title,
+                    shape = RoundedCornerShape(22.dp),
+                    borderWidth = 0.8.dp,
+                    borderColor = Color.White.copy(alpha = 0.22f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .graphicsLayer {
+                            scaleX = depthScale
+                            scaleY = depthScale
+                            alpha = depthAlpha
+                            rotationY = pageOffset * -10f
+                            cameraDistance = 14f * density
+                        }
+                        .shadow(
+                            elevation = if (page == pagerState.currentPage) coverShadow else 8.dp,
+                            shape = RoundedCornerShape(22.dp),
+                            ambientColor = atmosphere.accent.copy(alpha = 0.65f),
+                            spotColor = Color.Black.copy(alpha = 0.7f),
                         )
-                    }
-                    .pointerInput(song.mid) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { rawSwipeX = 0f },
-                            onDragEnd = {
-                                val d = rawSwipeX
-                                rawSwipeX = 0f
-                                scope.launch {
-                                    if (d < -140f) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onSkipNext()
-                                    } else if (d > 140f) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onSkipPrevious()
-                                    }
-                                    swipeX.animateTo(0f, OnduneSprings.Bouncy)
-                                }
-                            },
-                            onDragCancel = {
-                                rawSwipeX = 0f
-                                scope.launch { swipeX.animateTo(0f, OnduneSprings.Snappy) }
-                            },
-                            onHorizontalDrag = { change, amount ->
-                                change.consume()
-                                rawSwipeX += amount
-                                scope.launch { swipeX.snapTo(exponentialRubberBand(rawSwipeX, 90f)) }
-                            },
-                        )
-                    },
-            )
+                        .pointerInput(pageSong.mid) {
+                            detectTapGestures(
+                                onTap = { onOpenLyrics() },
+                                onLongPress = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onOpenCoverPreview()
+                                },
+                            )
+                        },
+                )
+            }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 26.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {

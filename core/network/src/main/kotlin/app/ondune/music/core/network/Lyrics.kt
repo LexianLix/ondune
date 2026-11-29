@@ -21,12 +21,12 @@ object Lyrics {
 
     fun decode(primary: String?, fallback: String?, translation: String?, romanization: String?): LyricData {
         val original = parseField(primary).ifEmpty { parseField(fallback) }
-        val translated = parseField(translation)
-        val romanized = parseField(romanization)
+        val translated = parseField(translation).filter { it.text != "//" }
+        val romanized = parseField(romanization).filter { it.text != "//" }
         return LyricData(original.map { line ->
             line.copy(
-                translation = translated.closestTo(line.startMs),
-                romanization = romanized.closestTo(line.startMs),
+                translation = translated.closestTo(line.startMs)?.takeUnless { it == "//" || it.isBlank() },
+                romanization = romanized.closestTo(line.startMs)?.takeUnless { it == "//" || it.isBlank() },
             )
         })
     }
@@ -94,7 +94,7 @@ object Lyrics {
         val timed = match.groupValues[3]
         var cursor = 0
         val words = qrcWord.findAll(timed).mapNotNull { stamp ->
-            val word = timed.substring(cursor, stamp.range.first)
+            val word = timed.substring(cursor, stamp.range.first).replace("\r", "")
             cursor = stamp.range.last + 1
             val wordStart = stamp.groupValues[1].toLong() + adjustment
             val wordEnd = wordStart + stamp.groupValues[2].toLong()
@@ -102,9 +102,13 @@ object Lyrics {
                 LyricWord(it, wordStart.coerceAtLeast(0), wordEnd.coerceAtLeast(0))
             }
         }.toList()
-        val lineText = words.joinToString("") { it.text } + timed.substring(cursor)
+        val trailing = timed.substring(cursor).replace("\r", "")
+        val lineText = (words.joinToString("") { it.text } + trailing).trim()
+        val cleanWords = if (trailing.isNotBlank() && words.isNotEmpty()) {
+            words + LyricWord(trailing, words.last().endMs, (start + duration + adjustment).coerceAtLeast(words.last().endMs))
+        } else words
         return LyricLine(lineText, (start + adjustment).coerceAtLeast(0),
-            (start + duration + adjustment).coerceAtLeast(0), words)
+            (start + duration + adjustment).coerceAtLeast(0), cleanWords)
     }
 
     private fun decodeEntities(value: String) = entity.replace(value) { match ->

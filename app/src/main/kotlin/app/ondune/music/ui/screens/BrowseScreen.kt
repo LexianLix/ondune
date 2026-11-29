@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -50,6 +52,7 @@ fun BrowseScreen(
     currentSongMid: String?,
     isPlaying: Boolean,
     bottomPadding: Dp,
+    onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onSongMore: (Song) -> Unit,
     onOpenCollection: (CollectionKind, String, String, String, String?, Boolean, Boolean) -> Unit,
@@ -66,15 +69,32 @@ fun BrowseScreen(
         verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
         item {
-            Column(
+            androidx.compose.foundation.layout.Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, top = 16.dp),
+                    .padding(start = 16.dp, end = 20.dp, top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(palette.surfaceElevated)
+                        .applePressable(pressedScale = 0.88f, onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.material3.Icon(
+                        imageVector = androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                androidx.compose.foundation.layout.Spacer(Modifier.width(12.dp))
                 Text(
-                    text = "发现",
-                    style = MaterialTheme.typography.displaySmall,
+                    text = "发现广场",
+                    style = MaterialTheme.typography.headlineLarge,
                     color = palette.textPrimary,
                 )
             }

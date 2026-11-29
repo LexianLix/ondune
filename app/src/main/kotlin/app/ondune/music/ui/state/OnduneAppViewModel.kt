@@ -105,6 +105,9 @@ class OnduneAppViewModel @Inject constructor(
     private val _likedOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val likedOverrides: StateFlow<Map<String, Boolean>> = _likedOverrides.asStateFlow()
 
+    private val _libraryVersion = MutableStateFlow(0L)
+    val libraryVersion: StateFlow<Long> = _libraryVersion.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
@@ -312,7 +315,10 @@ class OnduneAppViewModel @Inject constructor(
         _likedOverrides.value = _likedOverrides.value + (song.mid to target)
         viewModelScope.launch {
             runCatching { libraryRepository.setLiked(song, target) }
-                .onSuccess { emitMessage(if (target) "已加入我喜欢的音乐" else "已从我喜欢移除") }
+                .onSuccess {
+                    _libraryVersion.value += 1
+                    emitMessage(if (target) "已加入我喜欢的音乐" else "已从我喜欢移除")
+                }
                 .onFailure { err ->
                     _likedOverrides.value = _likedOverrides.value + (song.mid to !target)
                     emitMessage(err.toFriendlyMessage())
@@ -339,6 +345,7 @@ class OnduneAppViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { libraryRepository.addToPlaylist(playlist.id, listOf(song)) }
                 .onSuccess {
+                    _libraryVersion.value += 1
                     emitMessage("已收藏到「${playlist.title}」")
                     refreshOwnedPlaylists()
                 }
@@ -357,6 +364,7 @@ class OnduneAppViewModel @Inject constructor(
                 }
                 created
             }.onSuccess { created ->
+                _libraryVersion.value += 1
                 emitMessage(if (song != null) "已新建「${created.title}」并加入歌曲" else "已新建歌单「${created.title}」")
                 refreshOwnedPlaylists()
             }.onFailure { emitMessage(it.toFriendlyMessage()) }

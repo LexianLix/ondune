@@ -75,7 +75,8 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 
 /**
- * MusicOne-inspired Full-Bleed Playlist / Album / Chart Detail screen.
+ * MusicOne-inspired Full-Bleed Playlist / Album / Chart Detail screen with clean natural vertical flow
+ * and pinned floating frosted navigation buttons.
  */
 @Composable
 fun CollectionDetailScreen(
@@ -91,7 +92,7 @@ fun CollectionDetailScreen(
     isPlaying: Boolean,
     bottomPadding: Dp,
     onBack: () -> Unit,
-    onPlayQueue: (List<Song>, Int, Boolean) -> Unit,
+    onPlayOrExpand: (List<Song>, Int, Boolean) -> Unit,
     onSongMore: (Song, Boolean, (() -> Unit)?) -> Unit,
     onOpenDownloads: () -> Unit,
     onMessage: (String) -> Unit,
@@ -109,14 +110,17 @@ fun CollectionDetailScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomPadding),
         ) {
-            // MusicOne Full-Bleed Cover Hero melting into background
-            item {
-                Box(modifier = Modifier.fillMaxWidth()) {
+            // Natural Flow Hero (Zero hardcoded top overlap!)
+            item("collection_hero") {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     val heroUrl = state.coverUrl ?: coverUrl
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(350.dp)
+                            .height(290.dp)
                             .background(palette.surfaceElevated)
                     ) {
                         if (!heroUrl.isNullOrBlank()) {
@@ -130,74 +134,29 @@ fun CollectionDetailScreen(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        // Silky melt into page background
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        0.0f to Color.Black.copy(alpha = 0.20f),
-                                        0.48f to Color.Transparent,
-                                        0.82f to palette.background.copy(alpha = 0.85f),
+                                        0.0f to Color.Black.copy(alpha = 0.24f),
+                                        0.45f to Color.Transparent,
+                                        0.78f to palette.background.copy(alpha = 0.84f),
                                         1.0f to palette.background,
                                     )
                                 )
                         )
                     }
 
-                    // Floating frosted circular top controls
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.34f))
-                                .border(0.6.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                                .applePressable(pressedScale = 0.88f, onClick = onBack),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White)
-                        }
-
-                        if (kind == CollectionKind.PLAYLIST && !state.isOwned) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.34f))
-                                    .border(0.6.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                                    .applePressable(pressedScale = 0.88f) { viewModel.toggleCollected(onMessage) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = if (state.isCollected) Icons.Rounded.Check else Icons.Rounded.Add,
-                                    contentDescription = if (state.isCollected) "已收藏" else "收藏歌单",
-                                    tint = Color.White,
-                                )
-                            }
-                        }
-                    }
-
-                    // Editorial Centered Title & MusicOne 3-Button Bar anchored below cover fade
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 310.dp, start = 24.dp, end = 24.dp),
+                            .padding(horizontal = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
                             text = state.title,
-                            style = MaterialTheme.typography.headlineLarge.copy(
-                                fontSize = 25.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
+                            style = MaterialTheme.typography.headlineLarge.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold),
                             color = palette.textPrimary,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
@@ -210,9 +169,8 @@ fun CollectionDetailScreen(
                             color = palette.textSecondary,
                         )
 
-                        Spacer(Modifier.height(20.dp))
+                        Spacer(Modifier.height(18.dp))
 
-                        // MusicOne Signature 3-Button Action Row: [Shuffle Circle] — [Wide Play Pill] — [Downloads Circle]
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
@@ -220,25 +178,25 @@ fun CollectionDetailScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(50.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .background(palette.surfaceElevated)
                                     .applePressable(pressedScale = 0.88f, enabled = state.songs.isNotEmpty()) {
-                                        onPlayQueue(state.songs, 0, true)
+                                        onPlayOrExpand(state.songs, 0, true)
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Rounded.Shuffle, contentDescription = "随机播放", tint = palette.textPrimary, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Rounded.Shuffle, contentDescription = "随机播放", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
                             }
 
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(52.dp)
-                                    .clip(RoundedCornerShape(26.dp))
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(25.dp))
                                     .background(palette.primaryButtonBg)
                                     .applePressable(pressedScale = 0.96f, enabled = state.songs.isNotEmpty()) {
-                                        onPlayQueue(state.songs, 0, false)
+                                        onPlayOrExpand(state.songs, 0, false)
                                     },
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
@@ -254,18 +212,18 @@ fun CollectionDetailScreen(
 
                             Box(
                                 modifier = Modifier
-                                    .size(50.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .background(palette.surfaceElevated)
                                     .applePressable(pressedScale = 0.88f, onClick = onOpenDownloads),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Rounded.Download, contentDescription = "缓存管理", tint = palette.textPrimary, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Rounded.Download, contentDescription = "缓存管理", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
                             }
                         }
 
                         if (state.subtitle.isNotBlank()) {
-                            Spacer(Modifier.height(16.dp))
+                            Spacer(Modifier.height(14.dp))
                             Text(
                                 text = state.subtitle,
                                 style = MaterialTheme.typography.bodySmall,
@@ -313,7 +271,7 @@ fun CollectionDetailScreen(
                             isPlaying = isPlaying,
                             trackNumber = if (kind == CollectionKind.ALBUM || kind == CollectionKind.CHART) idx + 1 else null,
                             showCover = kind != CollectionKind.ALBUM,
-                            onClick = { onPlayQueue(state.songs, idx, false) },
+                            onClick = { onPlayOrExpand(state.songs, idx, false) },
                             onMoreClick = {
                                 val removeCallback: (() -> Unit)? = if (kind == CollectionKind.PLAYLIST && state.isOwned) {
                                     { viewModel.removeSongFromOwnedPlaylist(song, onMessage) }
@@ -338,6 +296,48 @@ fun CollectionDetailScreen(
                 }
             }
         }
+
+        // Pinned Floating Top Back & Collect Buttons (always reachable while scrolling!)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.36f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                    .applePressable(pressedScale = 0.88f, onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(21.dp))
+            }
+
+            if (kind == CollectionKind.PLAYLIST && !state.isOwned) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.36f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        .applePressable(pressedScale = 0.88f) { viewModel.toggleCollected(onMessage) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (state.isCollected) Icons.Rounded.Check else Icons.Rounded.Add,
+                        contentDescription = if (state.isCollected) "已收藏" else "收藏歌单",
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -349,7 +349,7 @@ fun ArtistDetailScreen(
     isPlaying: Boolean,
     bottomPadding: Dp,
     onBack: () -> Unit,
-    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayOrExpand: (List<Song>, Int) -> Unit,
     onSongMore: (Song) -> Unit,
     onOpenAlbum: (String, String, String, String?) -> Unit,
 ) {
@@ -358,108 +358,110 @@ fun ArtistDetailScreen(
     val palette = OnduneColors.current
     val atmosphere by rememberArtworkAtmosphere(state.details?.artist?.coverUrl)
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.background),
-        contentPadding = PaddingValues(bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to atmosphere.primary.copy(alpha = if (palette.isDark) 0.55f else 0.28f),
-                            1.0f to palette.background,
+    Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to atmosphere.primary.copy(alpha = if (palette.isDark) 0.55f else 0.28f),
+                                1.0f to palette.background,
+                            )
                         )
-                    )
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Box(
+                        .statusBarsPadding()
+                        .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        OnduneArtwork(
+                            url = state.details?.artist?.coverUrl,
+                            contentDescription = state.details?.artist?.name,
+                            shape = CircleShape,
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(palette.surface.copy(alpha = 0.72f))
-                                .applePressable(onClick = onBack),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = palette.textPrimary)
+                                .size(164.dp)
+                                .shadow(20.dp, CircleShape),
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = state.details?.artist?.name ?: "歌手",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = palette.textPrimary,
+                        )
+                    }
+                }
+            }
+
+            when {
+                state.loading -> {
+                    item {
+                        Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = palette.accent, strokeWidth = 2.4.dp)
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    OnduneArtwork(
-                        url = state.details?.artist?.coverUrl,
-                        contentDescription = state.details?.artist?.name,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .size(164.dp)
-                            .shadow(20.dp, CircleShape),
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = state.details?.artist?.name ?: "歌手",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = palette.textPrimary,
-                    )
                 }
-            }
-        }
-
-        when {
-            state.loading -> {
-                item {
-                    Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.4.dp)
-                    }
-                }
-            }
-            state.error != null -> {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text(state.error.orEmpty(), color = palette.textSecondary)
-                    }
-                }
-            }
-            else -> {
-                val details = state.details ?: return@LazyColumn
-                if (details.songs.isNotEmpty()) {
-                    item { EditorialSectionHeader(title = "热门歌曲") }
-                    itemsIndexed(details.songs, key = { idx, s -> "${s.mid}_$idx" }) { idx, song ->
-                        SongListRow(
-                            song = song,
-                            isCurrent = song.mid == currentSongMid,
-                            isPlaying = isPlaying,
-                            onClick = { onPlayQueue(details.songs, idx) },
-                            onMoreClick = { onSongMore(song) },
-                        )
-                    }
-                }
-                if (details.albums.isNotEmpty()) {
+                state.error != null -> {
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            EditorialSectionHeader(title = "发行专辑")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                items(details.albums, key = { it.mid }) { album ->
-                                    SquareCoverCard(
-                                        title = album.title,
-                                        subtitle = details.artist.name,
-                                        coverUrl = album.coverUrl,
-                                        onClick = { onOpenAlbum(album.mid, album.title, details.artist.name, album.coverUrl) },
-                                    )
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            Text(state.error.orEmpty(), color = palette.textSecondary)
+                        }
+                    }
+                }
+                else -> {
+                    val details = state.details ?: return@LazyColumn
+                    if (details.songs.isNotEmpty()) {
+                        item { EditorialSectionHeader(title = "热门歌曲") }
+                        itemsIndexed(details.songs, key = { idx, s -> "${s.mid}_$idx" }) { idx, song ->
+                            SongListRow(
+                                song = song,
+                                isCurrent = song.mid == currentSongMid,
+                                isPlaying = isPlaying,
+                                onClick = { onPlayOrExpand(details.songs, idx) },
+                                onMoreClick = { onSongMore(song) },
+                            )
+                        }
+                    }
+                    if (details.albums.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                EditorialSectionHeader(title = "发行专辑")
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    items(details.albums, key = { it.mid }) { album ->
+                                        SquareCoverCard(
+                                            title = album.title,
+                                            subtitle = details.artist.name,
+                                            coverUrl = album.coverUrl,
+                                            onClick = { onOpenAlbum(album.mid, album.title, details.artist.name, album.coverUrl) },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 12.dp)
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(palette.surface.copy(alpha = 0.78f))
+                .applePressable(pressedScale = 0.88f, onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = palette.textPrimary)
         }
     }
 }

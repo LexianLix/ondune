@@ -122,13 +122,84 @@ class LoginProtocol(client: OkHttpClient, private val gateway: Gateway) {
     }
 
     suspend fun profile(session: MusicSession): UserProfile {
-        val data = gateway.call("music.UserInfo.userInfoServer", "GetLoginUserInfo", session = session)
-        val info = data.obj("userInfo", "userinfo", "user_info") ?: data
-        val id = info.text("uin", "musicid", "musicId")
-        if (id != null && id != session.id) invalidResponse()
-        if (info.isEmpty()) invalidResponse()
-        return UserProfile(session.id, info.text("nick", "nickname", "nickName") ?: session.profile().name,
-            info.text("headurl", "headUrl", "avatar"))
+        return resolveProfileWithEuin(session).first
+    }
+
+    suspend fun resolveProfileWithEuin(session: MusicSession): Pair<UserProfile, String?> {
+        var euin = session.encryptedId
+        var foundNick: String? = session.nickName
+        var foundAvatar: String? = session.avatarUrl
+
+        // 1. Resolve euin + possible nickname/avatar from user's playlist base info
+        if (euin.isNullOrBlank() || foundNick.isNullOrBlank() || foundAvatar.isNullOrBlank()) {
+            runCatching {
+                val base = gateway.call(
+                    module = "music.musicasset.PlaylistBaseRead",
+                    method = "GetPlaylistByUin",
+                    parameters = buildJsonObject { put("uin", session.id) },
+                    session = session,
+                )
+                euin = euin ?: base.text("encrypt_uin", "encryptUin", "euin")
+                val rows = base.array("v_playlist").objects()
+                if (euin.isNullOrBlank()) {
+                    euin = rows.firstNotNullOfOrNull { it.text("encrypt_uin", "encryptUin", "euin") }
+                }
+                if (foundNick.isNullOrBlank()) {
+                    foundNick = rows.firstNotNullOfOrNull { it.text("nickname", "nick", "nickName") }
+                }
+                if (foundAvatar.isNullOrBlank()) {
+                    foundAvatar = normalizeProfileUrl(rows.firstNotNullOfOrNull { it.text("avatar", "headurl", "headUrl") })
+                }
+            }
+        }
+
+        // 2. Primary QQ Music UnifiedHomepageSrv.GetHomepageHeader (returns Name & Avatar reliably)
+        if (!euin.isNullOrBlank()) {
+            runCatching {
+                val hp = gateway.call(
+                    module = "music.UnifiedHomepage.UnifiedHomepageSrv",
+                    method = "GetHomepageHeader",
+                    parameters = buildJsonObject {
+                        put("uin", euin)
+                        put("IsQueryTabDetail", 1)
+                    },
+                    session = session,
+                )
+                val baseInfo = hp.obj("Info")?.obj("BaseInfo") ?: hp.obj("BaseInfo") ?: hp
+                baseInfo.text("Name", "name", "NickName", "nick")?.let { foundNick = it }
+                normalizeProfileUrl(baseInfo.text("Avatar", "avatar", "HeadUrl", "headurl"))?.let { foundAvatar = it }
+                baseInfo.text("EncryptedUin", "encryptedUin")?.let { euin = it }
+            }
+        }
+
+        // 3. Fallback: GetLoginUserInfo
+        if (foundNick.isNullOrBlank() || foundAvatar.isNullOrBlank()) {
+            runCatching {
+                val data = gateway.call("music.UserInfo.userInfoServer", "GetLoginUserInfo", session = session)
+                val info = data.obj("userInfo", "userinfo", "user_info") ?: data
+                if (foundNick.isNullOrBlank()) {
+                    foundNick = info.text("nick", "nickname", "nickName", "Name")
+                }
+                if (foundAvatar.isNullOrBlank()) {
+                    foundAvatar = normalizeProfileUrl(info.text("headurl", "headUrl", "avatar", "Avatar"))
+                }
+            }
+        }
+
+        val resolved = UserProfile(
+            id = session.id,
+            name = foundNick?.takeIf { it.isNotBlank() } ?: session.profile().name,
+            avatarUrl = foundAvatar,
+        )
+        return resolved to euin
+    }
+
+    private fun normalizeProfileUrl(raw: String?): String? = when {
+        raw.isNullOrBlank() -> null
+        raw.startsWith("https://") -> raw
+        raw.startsWith("http://") -> "https://" + raw.removePrefix("http://")
+        raw.startsWith("//") -> "https:$raw"
+        else -> null
     }
 
     suspend fun refresh(session: MusicSession): MusicSession {

@@ -1,5 +1,7 @@
 package app.ondune.music.ui.graphics
 
+import android.graphics.Bitmap
+import android.view.View
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -30,85 +32,50 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
 
-/**
- * Exponential-resistance rubber-band curve inspired by NeriPlayer's MiniPlayer swipe physics.
- */
 fun exponentialRubberBand(distancePx: Float, peakPx: Float): Float {
     if (distancePx == 0f || peakPx <= 0f) return 0f
     return sign(distancePx) * peakPx * (1f - exp(-abs(distancePx) / peakPx))
 }
 
-/**
- * Smooth staggered spring entrance for cards, shelves, and headers.
- */
-@Composable
-fun StaggeredEntrance(
-    index: Int,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay((index.coerceIn(0, 8) * 42L))
-        visible = true
-    }
-    val alpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(360, easing = FastOutSlowInEasing),
-        label = "staggerAlpha",
-    )
-    val offsetY by animateFloatAsState(
-        targetValue = if (visible) 0f else 28f,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
-        label = "staggerY",
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.965f,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
-        label = "staggerScale",
-    )
-    Box(
-        modifier = modifier.graphicsLayer {
-            this.alpha = alpha
-            translationY = offsetY * density
-            scaleX = scale
-            scaleY = scale
-        }
-    ) {
-        content()
-    }
-}
+fun captureViewSnapshot(view: View): ImageBitmap? = runCatching {
+    if (view.width <= 0 || view.height <= 0) return null
+    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    view.draw(canvas)
+    bitmap.asImageBitmap()
+}.getOrNull()
 
 /**
  * Living animated sine-wave playback progress slider inspired by NeriPlayer's WaveformSlider
@@ -133,9 +100,8 @@ fun OnduneWaveformSlider(
 
     val displayValue = (if (isDragging) dragValue else value).coerceIn(0f, 1f)
 
-    // Smoothly morphs from living sine wave when playing -> flat thick bar when paused/dragging
     val waveAmplitude by animateFloatAsState(
-        targetValue = if (isPlaying && !isBuffering && !isDragging) 4.2f else 0f,
+        targetValue = if (isPlaying && !isBuffering && !isDragging) 4.0f else 0f,
         animationSpec = tween(420, easing = LinearEasing),
         label = "waveAmp",
     )
@@ -219,7 +185,6 @@ fun OnduneWaveformSlider(
         val span = endX - startX
         val activeX = startX + span * displayValue
 
-        // Inactive track
         drawLine(
             color = inactiveColor,
             start = Offset(activeX, cy),
@@ -228,7 +193,6 @@ fun OnduneWaveformSlider(
             cap = StrokeCap.Round,
         )
 
-        // Buffering shimmer wave
         if (isBuffering) {
             val shimmerCenter = startX + span * pulsePhase
             drawLine(
@@ -244,7 +208,6 @@ fun OnduneWaveformSlider(
             )
         }
 
-        // Active wavy or flat played segment
         val playedLen = (activeX - startX).coerceAtLeast(0f)
         if (playedLen > 1f) {
             if (waveAmplitude > 0.15f) {
@@ -255,7 +218,6 @@ fun OnduneWaveformSlider(
                 for (i in 0..steps) {
                     val t = i.toFloat() / steps.toFloat()
                     val x = startX + playedLen * t
-                    // Taper smoothly near both endpoints for seamless visual polish
                     val envelope = sin(t * PI).toFloat().coerceIn(0f, 1f)
                     val smoothEnv = envelope * envelope.coerceAtMost(1f)
                     val y = cy + sin((x - startX) * frequency - phase) * ampPx * smoothEnv
@@ -277,7 +239,6 @@ fun OnduneWaveformSlider(
             }
         }
 
-        // Soft glow halo around thumb while scrubbing
         if (isDragging) {
             drawCircle(
                 color = activeColor.copy(alpha = 0.26f),
@@ -294,18 +255,19 @@ fun OnduneWaveformSlider(
 }
 
 /**
- * Circular ripple theme-switch reveal overlay inspired by NeriPlayer's ThemeRevealOverlay.
+ * True screen-snapshot circular ripple theme-reveal overlay inspired by NeriPlayer.
  */
 @Composable
 fun ThemeRevealOverlay(
+    snapshot: ImageBitmap?,
     origin: Offset,
-    previousBgColor: Color,
+    fallbackColor: Color,
     onFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, animationSpec = tween(560, easing = FastOutSlowInEasing))
+        progress.animateTo(1f, animationSpec = tween(580, easing = FastOutSlowInEasing))
         onFinished()
     }
 
@@ -315,7 +277,14 @@ fun ThemeRevealOverlay(
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            drawRect(color = previousBgColor)
+            if (snapshot != null) {
+                drawImage(
+                    image = snapshot,
+                    dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+                )
+            } else {
+                drawRect(color = fallbackColor)
+            }
             val maxR = listOf(
                 hypot(origin.x, origin.y),
                 hypot(size.width - origin.x, origin.y),
@@ -323,15 +292,15 @@ fun ThemeRevealOverlay(
                 hypot(size.width - origin.x, size.height - origin.y),
             ).maxOrNull() ?: size.maxDimension
             val currentR = (1f + (maxR - 1f) * progress.value).coerceAtLeast(1f)
-            val haloAlpha = (1f - progress.value) * 0.22f
+            val haloAlpha = (1f - progress.value) * 0.20f
             if (haloAlpha > 0.005f) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(Color.White.copy(alpha = haloAlpha), Color.Transparent),
                         center = origin,
-                        radius = currentR * 1.18f,
+                        radius = currentR * 1.15f,
                     ),
-                    radius = currentR * 1.18f,
+                    radius = currentR * 1.15f,
                     center = origin,
                 )
             }
@@ -345,9 +314,6 @@ fun ThemeRevealOverlay(
     }
 }
 
-/**
- * Full-screen pinch-to-zoom cover art preview dialog inspired by NeriPlayer.
- */
 @Composable
 fun CoverArtworkPreviewDialog(
     coverUrl: String?,

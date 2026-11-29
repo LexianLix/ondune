@@ -14,6 +14,8 @@ class MusicSession internal constructor(
     internal val loginOpenId: String? = null,
     internal val loginRefreshToken: String? = null,
     val expiresAtMs: Long? = null,
+    val nickName: String? = null,
+    val avatarUrl: String? = null,
 ) {
     init {
         require(id.matches(Regex("[0-9]{1,24}")))
@@ -24,18 +26,40 @@ class MusicSession internal constructor(
     internal fun cookieHeader() =
         "uin=$id; qqmusic_uin=$id; qqmusic_key=$musicKey; qm_keyst=$musicKey; tmeLoginType=$loginType"
 
+    fun withProfile(profile: UserProfile, euin: String? = null): MusicSession = MusicSession(
+        id = id,
+        musicKey = musicKey,
+        loginType = loginType,
+        encryptedId = euin?.takeIf { it.isNotBlank() } ?: encryptedId,
+        refreshKey = refreshKey,
+        loginOpenId = loginOpenId,
+        loginRefreshToken = loginRefreshToken,
+        expiresAtMs = expiresAtMs,
+        nickName = profile.name.takeIf { it.isNotBlank() } ?: nickName,
+        avatarUrl = profile.avatarUrl?.takeIf { it.isNotBlank() } ?: avatarUrl,
+    )
+
     fun profile() = UserProfile(
-        id,
-        when (loginType) {
+        id = id,
+        name = nickName?.takeIf { it.isNotBlank() } ?: when (loginType) {
             1 -> "微信用户"
             2 -> "QQ 用户"
-            else -> "手机用户"
+            else -> "QQ 音乐用户"
         },
+        avatarUrl = avatarUrl,
     )
 
     override fun toString() = "MusicSession(redacted)"
 
     companion object {
+        private fun normalizeAvatar(raw: String?): String? = when {
+            raw.isNullOrBlank() -> null
+            raw.startsWith("https://") -> raw
+            raw.startsWith("http://") -> "https://" + raw.removePrefix("http://")
+            raw.startsWith("//") -> "https:$raw"
+            else -> null
+        }
+
         fun fromCookie(cookie: String): MusicSession {
             require(cookie.length <= 8192 && cookie.none { it == '\r' || it == '\n' })
             val fields = cookie.trim().removePrefix("Cookie:").split(';')
@@ -59,12 +83,14 @@ class MusicSession internal constructor(
             val key = data.text("musickey", "qqmusic_key", "qm_keyst") ?: invalidResponse()
             return MusicSession(
                 id, key, type,
-                data.text("encryptUin", "encrypt_uin") ?: previous?.encryptedId,
+                data.text("encryptUin", "encrypt_uin", "euin") ?: previous?.encryptedId,
                 data.text("refresh_key", "refreshKey") ?: previous?.refreshKey,
                 data.text("openid", "strOpenid") ?: previous?.loginOpenId,
                 data.text("refresh_token", "strRefreshToken") ?: previous?.loginRefreshToken,
                 data.long("keyExpiresIn", "key_expires_in", "musickey_expires_in")?.takeIf { it in 1..31_536_000 }
                     ?.let { System.currentTimeMillis() + it * 1000 },
+                nickName = data.text("nick", "strNick", "nickname", "nickName") ?: previous?.nickName,
+                avatarUrl = normalizeAvatar(data.text("headurl", "headUrl", "avatar", "headimgurl")) ?: previous?.avatarUrl,
             )
         }
     }
