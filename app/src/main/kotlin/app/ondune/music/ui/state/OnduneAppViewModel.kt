@@ -21,7 +21,10 @@ import app.ondune.music.core.player.EqualizerPreset
 import app.ondune.music.core.player.PlayerController
 import app.ondune.music.ui.theme.AppIconStyle
 import app.ondune.music.ui.theme.AppThemeMode
+import app.ondune.music.ui.theme.LyricAlignMode
+import app.ondune.music.ui.theme.LyricFontScale
 import app.ondune.music.ui.theme.MotionQuality
+import app.ondune.music.ui.theme.PlayerStyle
 import app.ondune.music.ui.theme.UiPreferencesState
 import app.ondune.music.ui.theme.UiPreferencesStore
 import app.ondune.music.ui.theme.shortLabel
@@ -389,6 +392,16 @@ class OnduneAppViewModel @Inject constructor(
 
     fun setThemeMode(mode: AppThemeMode) = uiPreferencesStore.setThemeMode(mode)
     fun setMotionQuality(quality: MotionQuality) = uiPreferencesStore.setMotionQuality(quality)
+    fun setPlayerStyle(style: PlayerStyle) {
+        uiPreferencesStore.setPlayerStyle(style)
+        emitMessage("播放器已切换为「${style.label}」")
+    }
+    fun setLyricAlign(align: LyricAlignMode) = uiPreferencesStore.setLyricAlign(align)
+    fun setLyricFontScale(scale: LyricFontScale) = uiPreferencesStore.setLyricFontScale(scale)
+    fun recordSearchQuery(query: String) = uiPreferencesStore.recordSearchQuery(query)
+    fun removeSearchQuery(query: String) = uiPreferencesStore.removeSearchQuery(query)
+    fun clearSearchHistory() = uiPreferencesStore.clearSearchHistory()
+
     fun setIconStyle(style: AppIconStyle) {
         uiPreferencesStore.setIconStyle(style)
         emitMessage("桌面图标已切换为「${style.label}」，返回桌面稍候生效")

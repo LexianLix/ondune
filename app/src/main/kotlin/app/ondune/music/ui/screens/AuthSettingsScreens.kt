@@ -1,6 +1,20 @@
 package app.ondune.music.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import app.ondune.music.CrashReporter
+import app.ondune.music.ui.theme.LyricAlignMode
+import app.ondune.music.ui.theme.LyricFontScale
+import app.ondune.music.ui.theme.PlayerStyle
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
@@ -508,14 +522,21 @@ fun SettingsScreen(
     bottomPadding: Dp,
     onBack: () -> Unit,
     onOpenAccount: () -> Unit,
+    onMessage: (String) -> Unit,
     onSetMockDataMode: (MockDataMode) -> Unit,
     onSetPreferredQuality: (AudioQuality) -> Unit,
     onSetRememberPlayback: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetMotionQuality: (MotionQuality) -> Unit,
+    onSetPlayerStyle: (PlayerStyle) -> Unit,
+    onSetLyricAlign: (LyricAlignMode) -> Unit,
+    onSetLyricFontScale: (LyricFontScale) -> Unit,
     onSetIconStyle: (AppIconStyle) -> Unit,
 ) {
     val palette = OnduneColors.current
+    val context = LocalContext.current
+    var showCrashDialog by remember { mutableStateOf(false) }
+    var lastCrashText by remember { mutableStateOf(CrashReporter.readLastCrash(context)) }
 
     LazyColumn(
         modifier = Modifier
@@ -712,6 +733,57 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(14.dp))
+
+                SettingsRowHeader(
+                    icon = Icons.Rounded.AutoAwesomeMosaic,
+                    iconBg = Color(0xFF06B6D4),
+                    title = "播放器视觉风格",
+                    subtitle = uiPrefs.playerStyle.subtitle,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    PlayerStyle.entries.forEach { style ->
+                        SettingsSegmentChip(
+                            label = style.shortLabel,
+                            selected = uiPrefs.playerStyle == style,
+                            onClick = { onSetPlayerStyle(style) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(14.dp))
+
+                SettingsRowHeader(
+                    icon = Icons.Rounded.FormatQuote,
+                    iconBg = Color(0xFFEC4899),
+                    title = "歌词排版与字号",
+                    subtitle = "对齐：${uiPrefs.lyricAlign.label} · 字号：${uiPrefs.lyricFontScale.label}",
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    LyricAlignMode.entries.forEach { align ->
+                        SettingsSegmentChip(
+                            label = align.label,
+                            selected = uiPrefs.lyricAlign == align,
+                            onClick = { onSetLyricAlign(align) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    LyricFontScale.entries.forEach { fs ->
+                        SettingsSegmentChip(
+                            label = fs.label,
+                            selected = uiPrefs.lyricFontScale == fs,
+                            onClick = { onSetLyricFontScale(fs) },
+                        )
+                    }
+                }
             }
         }
 
@@ -779,31 +851,95 @@ fun SettingsScreen(
             }
         }
 
-        // Section 5: About Ondune Card
+        // Section 5: Diagnostics & About Ondune Card
         item {
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
+            SettingsGroupContainer(header = "诊断与关于") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .applePressable(pressedScale = 0.98f) {
+                            lastCrashText = CrashReporter.readLastCrash(context)
+                            showCrashDialog = true
+                        }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SettingsRowHeader(
+                        icon = Icons.Rounded.BugReport,
+                        iconBg = Color(0xFFEF4444),
+                        title = "查看上次崩溃日志",
+                        subtitle = if (lastCrashText != null) "检测到本地异常记录 · 点击查看或复制" else "运行稳定，暂无崩溃记录",
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary)
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(14.dp))
+
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 18.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "Ondune · 音潋  v0.3.0-alpha.1",
+                        text = "Ondune · 音潋  v0.4.0-alpha.1",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = palette.textPrimary,
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "纯原生 Kotlin · Jetpack Compose · Liquid Glass · Media3",
+                        text = "纯原生 Kotlin · Jetpack Compose · True Liquid Glass · Media3",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textSecondary,
                     )
                 }
             }
         }
+    }
+
+    if (showCrashDialog) {
+        AlertDialog(
+            onDismissRequest = { showCrashDialog = false },
+            title = { Text("本地崩溃诊断日志") },
+            text = {
+                val text = lastCrashText
+                if (text.isNullOrBlank()) {
+                    Text("目前没有记录到崩溃日志。")
+                } else {
+                    Column(modifier = Modifier.height(260.dp).verticalScroll(rememberScrollState())) {
+                        Text(text, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                if (!lastCrashText.isNullOrBlank()) {
+                    TextButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Ondune Crash Log", lastCrashText))
+                            onMessage("已复制崩溃日志到剪贴板")
+                            showCrashDialog = false
+                        },
+                    ) { Text("复制日志") }
+                } else {
+                    TextButton(onClick = { showCrashDialog = false }) { Text("关闭") }
+                }
+            },
+            dismissButton = {
+                if (!lastCrashText.isNullOrBlank()) {
+                    TextButton(
+                        onClick = {
+                            CrashReporter.clearLastCrash(context)
+                            lastCrashText = null
+                            showCrashDialog = false
+                            onMessage("已清除崩溃日志")
+                        },
+                    ) { Text("清除") }
+                }
+            },
+        )
     }
 }
 

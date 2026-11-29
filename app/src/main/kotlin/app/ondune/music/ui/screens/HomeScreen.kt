@@ -290,12 +290,13 @@ fun HomeScreen(
                 val dailyOrNew = feed.daily.ifEmpty { feed.newSongs.take(30) }
                 val radarOrFallback = feed.radar.ifEmpty { feed.daily }.ifEmpty { feed.newSongs }
 
-                // MusicOne Twin Side-by-Side Hero Cards (responsive aspectRatio 0.85f)
+                // Asymmetric Modern Editorial Bento Hero (organic, playful, non-uniform!)
                 item("home_hero_cards") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
+                            .padding(horizontal = 20.dp)
+                            .height(252.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         DailyRecommendationCard(
@@ -326,96 +327,133 @@ fun HomeScreen(
                                     )
                                 }
                             },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1.18f)
+                                .fillMaxSize(),
                         )
 
-                        GuessYouLikeCard(
-                            onClick = {
-                                if (radarOrFallback.isNotEmpty()) onPlayOrExpand(radarOrFallback, 0)
-                            },
-                            onMoreClick = {
-                                if (feed.radar.isNotEmpty()) {
-                                    onOpenCollection(
-                                        CollectionKind.RADAR,
-                                        "radar",
-                                        "猜你喜欢",
-                                        "私人漫游电台",
-                                        feed.radar.firstOrNull()?.coverUrl,
-                                        false,
-                                        false,
-                                    )
-                                } else {
-                                    onOpenCollection(
-                                        CollectionKind.NEW_SONGS,
-                                        "new_songs",
-                                        "猜你喜欢",
-                                        "为你精选的热门好歌",
-                                        radarOrFallback.firstOrNull()?.coverUrl,
-                                        false,
-                                        false,
-                                    )
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            GuessYouLikeCard(
+                                onClick = {
+                                    if (radarOrFallback.isNotEmpty()) onPlayOrExpand(radarOrFallback, 0)
+                                },
+                                onMoreClick = {
+                                    if (feed.radar.isNotEmpty()) {
+                                        onOpenCollection(
+                                            CollectionKind.RADAR,
+                                            "radar",
+                                            "猜你喜欢",
+                                            "私人漫游电台",
+                                            feed.radar.firstOrNull()?.coverUrl,
+                                            false,
+                                            false,
+                                        )
+                                    } else {
+                                        onOpenCollection(
+                                            CollectionKind.NEW_SONGS,
+                                            "new_songs",
+                                            "猜你喜欢",
+                                            "为你精选的热门好歌",
+                                            radarOrFallback.firstOrNull()?.coverUrl,
+                                            false,
+                                            false,
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1.25f)
+                                    .fillMaxWidth(),
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            ) {
+                                HomeQuickActionTile(
+                                    icon = Icons.Rounded.Leaderboard,
+                                    label = "巅峰榜",
+                                    tint = Color(0xFFFB7185),
+                                    onClick = {
+                                        val topChart = feed.charts.firstOrNull()
+                                        if (topChart != null) {
+                                            onOpenCollection(CollectionKind.CHART, topChart.id, topChart.title, "实时人气飙升", topChart.coverUrl, false, false)
+                                        } else onOpenBrowse()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize()
+                                        .graphicsLayer { rotationZ = -1.4f },
+                                )
+                                HomeQuickActionTile(
+                                    icon = Icons.Rounded.Explore,
+                                    label = "广场",
+                                    tint = Color(0xFF38BDF8),
+                                    onClick = onOpenBrowse,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize()
+                                        .graphicsLayer { rotationZ = 1.4f },
+                                )
+                            }
+                        }
                     }
                 }
 
-                // NeriPlayer-inspired 4-Pill Quick Discovery Strip
+                // Organic Horizontal Mood & Shortcut Glass Chips
                 item("home_quick_pills") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        HomeQuickActionTile(
-                            icon = Icons.Rounded.Explore,
-                            label = "发现广场",
-                            tint = Color(0xFF38BDF8),
-                            onClick = onOpenBrowse,
-                            modifier = Modifier.weight(1f),
-                        )
-                        HomeQuickActionTile(
-                            icon = Icons.Rounded.Leaderboard,
-                            label = "巅峰榜单",
-                            tint = Color(0xFFFB7185),
-                            onClick = {
-                                val topChart = feed.charts.firstOrNull()
-                                if (topChart != null) {
-                                    onOpenCollection(CollectionKind.CHART, topChart.id, topChart.title, "实时人气飙升", topChart.coverUrl, false, false)
-                                } else {
-                                    onOpenBrowse()
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        HomeQuickActionTile(
-                            icon = Icons.Rounded.NewReleases,
-                            label = "新歌速递",
-                            tint = Color(0xFFA78BFA),
-                            onClick = {
-                                onOpenCollection(
-                                    CollectionKind.NEW_SONGS,
-                                    "new_songs",
-                                    "新歌速递",
-                                    "最新上架单曲",
-                                    feed.newSongs.firstOrNull()?.coverUrl,
-                                    false,
-                                    false,
-                                )
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        HomeQuickActionTile(
-                            icon = Icons.Rounded.AutoAwesome,
-                            label = "私人漫游",
-                            tint = Color(0xFF34D399),
-                            onClick = {
-                                if (radarOrFallback.isNotEmpty()) onPlayOrExpand(radarOrFallback, 0)
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
+                        item("chip_newsongs") {
+                            HomeFloatingGlassChip(
+                                icon = Icons.Rounded.NewReleases,
+                                label = "新歌速递",
+                                tint = Color(0xFFA78BFA),
+                                onClick = {
+                                    onOpenCollection(
+                                        CollectionKind.NEW_SONGS,
+                                        "new_songs",
+                                        "新歌速递",
+                                        "最新上架单曲",
+                                        feed.newSongs.firstOrNull()?.coverUrl,
+                                        false,
+                                        false,
+                                    )
+                                },
+                            )
+                        }
+                        item("chip_radar") {
+                            HomeFloatingGlassChip(
+                                icon = Icons.Rounded.AutoAwesome,
+                                label = "私人漫游 FM",
+                                tint = Color(0xFF34D399),
+                                onClick = { if (radarOrFallback.isNotEmpty()) onPlayOrExpand(radarOrFallback, 0) },
+                            )
+                        }
+                        item("chip_browse") {
+                            HomeFloatingGlassChip(
+                                icon = Icons.Rounded.Explore,
+                                label = "分类歌单",
+                                tint = Color(0xFF38BDF8),
+                                onClick = onOpenBrowse,
+                            )
+                        }
+                        item("chip_search") {
+                            HomeFloatingGlassChip(
+                                icon = Icons.Rounded.Search,
+                                label = "找你想听",
+                                tint = Color(0xFFFB7185),
+                                onClick = onOpenSearch,
+                            )
+                        }
                     }
                 }
 
@@ -642,18 +680,25 @@ fun HomeScreen(
                         )
                     }
                     val discoveryRows = state.discoveryPlaylists.chunked(2)
-                    items(discoveryRows.withIndex().toList(), key = { "disc_row_${it.index}_${it.value.first().id}" }) { (_, pair) ->
+                    items(discoveryRows.withIndex().toList(), key = { "disc_row_${it.index}_${it.value.first().id}" }) { (rowIdx, pair) ->
+                        val leftHeavy = rowIdx % 2 == 0
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            pair.forEach { playlist ->
+                            pair.forEachIndexed { colIdx, playlist ->
+                                val isTallCard = (leftHeavy && colIdx == 0) || (!leftHeavy && colIdx == 1)
+                                val topStagger = if (!isTallCard) 16.dp else 0.dp
+                                val cardWeight = if (isTallCard) 1.12f else 0.90f
+                                val coverRatio = if (isTallCard) 0.88f else 1.06f
                                 LiquidGlassSurface(
-                                    shape = RoundedCornerShape(20.dp),
+                                    shape = RoundedCornerShape(if (isTallCard) 24.dp else 20.dp),
                                     modifier = Modifier
-                                        .weight(1f)
+                                        .weight(cardWeight)
+                                        .padding(top = topStagger)
                                         .applePressable(pressedScale = 0.96f) {
                                             onOpenCollection(
                                                 CollectionKind.PLAYLIST,
@@ -670,8 +715,8 @@ fun HomeScreen(
                                         OnduneArtwork(
                                             url = playlist.coverUrl,
                                             contentDescription = playlist.title,
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.fillMaxWidth().aspectRatio(coverRatio),
                                         )
                                         Spacer(Modifier.height(8.dp))
                                         Text(
@@ -686,7 +731,7 @@ fun HomeScreen(
                                     }
                                 }
                             }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            if (pair.size == 1) Spacer(Modifier.weight(0.90f))
                         }
                     }
                     if (state.loadingMoreDiscovery || state.discoveryNextPage != null) {
@@ -726,11 +771,10 @@ private fun DailyRecommendationCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 18.dp, bottomStart = 20.dp, bottomEnd = 30.dp)
     Box(
         modifier = modifier
-            .aspectRatio(0.84f)
-            .shadow(12.dp, shape, ambientColor = Color.Black.copy(alpha = 0.24f))
+            .shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = 0.24f))
             .clip(shape)
             .background(Color(0xFF101218))
             .applePressable(pressedScale = 0.95f, onClick = onClick),
@@ -803,6 +847,35 @@ private fun DailyRecommendationCard(
 }
 
 @Composable
+private fun HomeFloatingGlassChip(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    val palette = OnduneColors.current
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(20.dp),
+        accentTint = tint,
+        modifier = Modifier.applePressable(pressedScale = 0.93f, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.textPrimary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
 private fun HomeQuickActionTile(
     icon: ImageVector,
     label: String,
@@ -818,22 +891,23 @@ private fun HomeQuickActionTile(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(30.dp)
                     .clip(CircleShape)
-                    .background(tint.copy(alpha = if (palette.isDark) 0.22f else 0.14f)),
+                    .background(tint.copy(alpha = if (palette.isDark) 0.24f else 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
+                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(16.dp))
             }
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
                 color = palette.textPrimary,
                 maxLines = 1,
             )
@@ -847,7 +921,7 @@ private fun GuessYouLikeCard(
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 28.dp, bottomStart = 24.dp, bottomEnd = 16.dp)
     val waveTransition = rememberInfiniteTransition(label = "radarWave")
     val wavePhase by waveTransition.animateFloat(
         initialValue = 0f,
@@ -860,7 +934,6 @@ private fun GuessYouLikeCard(
     )
     Box(
         modifier = modifier
-            .aspectRatio(0.84f)
             .shadow(14.dp, shape, ambientColor = Color(0xFF0B6B53).copy(alpha = 0.42f))
             .clip(shape)
             .background(

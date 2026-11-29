@@ -73,6 +73,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,6 +82,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.ondune.music.core.model.LyricLine
 import app.ondune.music.ui.state.LyricsUiState
+import app.ondune.music.ui.theme.LyricAlignMode
+import app.ondune.music.ui.theme.LyricFontScale
 import app.ondune.music.ui.theme.MotionQuality
 import app.ondune.music.ui.theme.OnduneSprings
 import app.ondune.music.ui.theme.applePressable
@@ -106,12 +109,17 @@ fun AppleLyricsView(
     showTranslation: Boolean,
     showRomanization: Boolean,
     motionQuality: MotionQuality,
+    lyricAlign: LyricAlignMode = LyricAlignMode.START,
+    lyricFontScale: LyricFontScale = LyricFontScale.NORMAL,
+    compactEmbedded: Boolean = false,
     onSeekTo: (Long) -> Unit,
-    onToggleTranslation: () -> Unit,
-    onToggleRomanization: () -> Unit,
-    onAdjustOffset: (Long) -> Unit,
-    onResetOffset: () -> Unit,
-    onRetry: () -> Unit,
+    onToggleTranslation: () -> Unit = {},
+    onToggleRomanization: () -> Unit = {},
+    onAdjustOffset: (Long) -> Unit = {},
+    onResetOffset: () -> Unit = {},
+    onCycleAlign: () -> Unit = {},
+    onCycleFontScale: () -> Unit = {},
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val lines = lyricsState.data?.lines.orEmpty()
@@ -221,9 +229,9 @@ fun AppleLyricsView(
         ) {
             val density = LocalDensity.current
             val viewportHeightPx = with(density) { maxHeight.toPx() }
-            val targetCenterY = viewportHeightPx * 0.40f
-            val topPadDp = (maxHeight * 0.34f).coerceIn(110.dp, 220.dp)
-            val bottomPadDp = (maxHeight * 0.56f).coerceIn(200.dp, 380.dp)
+            val targetCenterY = viewportHeightPx * if (compactEmbedded) 0.46f else 0.40f
+            val topPadDp = if (compactEmbedded) (maxHeight * 0.28f).coerceIn(48.dp, 120.dp) else (maxHeight * 0.34f).coerceIn(110.dp, 220.dp)
+            val bottomPadDp = if (compactEmbedded) (maxHeight * 0.36f).coerceIn(72.dp, 160.dp) else (maxHeight * 0.56f).coerceIn(200.dp, 380.dp)
 
             // Instant, silky spring centering whenever activeIndex advances or user resumes auto-scroll
             LaunchedEffect(activeIndex, userPausedAutoScroll, lines.size, viewportHeightPx) {
@@ -312,6 +320,8 @@ fun AppleLyricsView(
                                 showTranslation = showTranslation,
                                 showRomanization = showRomanization,
                                 enableDepthBlur = motionQuality == MotionQuality.RICH && !unblurAll,
+                                lyricAlign = if (compactEmbedded) LyricAlignMode.CENTER else lyricAlign,
+                                fontSizeSp = if (compactEmbedded) (lyricFontScale.sp - 4f).coerceAtLeast(19f) else lyricFontScale.sp,
                                 onClick = {
                                     userPausedAutoScroll = false
                                     onSeekTo((line.startMs + lyricOffsetMs).coerceAtLeast(0L))
@@ -323,7 +333,8 @@ fun AppleLyricsView(
             }
         }
 
-        // Liquid-glass floating lyric toolbar pills
+        // Liquid-glass floating lyric toolbar pills (hidden in embedded split-lyric stage)
+        if (!compactEmbedded) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -394,12 +405,15 @@ fun AppleLyricsView(
                 if (hasRomanization) {
                     LyricToolbarPill(label = "音", active = showRomanization, onClick = onToggleRomanization)
                 }
+                LyricToolbarPill(label = lyricAlign.label, active = lyricAlign == LyricAlignMode.CENTER, onClick = onCycleAlign)
+                LyricToolbarPill(label = "字号·${lyricFontScale.label}", active = lyricFontScale != LyricFontScale.NORMAL, onClick = onCycleFontScale)
                 LyricToolbarPill(
                     label = if (lyricOffsetMs == 0L) "微调" else String.format(Locale.US, "%+.1fs", lyricOffsetMs / 1000f),
                     active = showOffsetControls || lyricOffsetMs != 0L,
                     onClick = { showOffsetControls = !showOffsetControls },
                 )
             }
+        }
         }
     }
 }
@@ -446,9 +460,14 @@ private fun AppleLyricLineItem(
     showTranslation: Boolean,
     showRomanization: Boolean,
     enableDepthBlur: Boolean,
+    lyricAlign: LyricAlignMode,
+    fontSizeSp: Float,
     onClick: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val isCentered = lyricAlign == LyricAlignMode.CENTER
+    val textAlign = if (isCentered) TextAlign.Center else TextAlign.Start
+    val lineHeightSp = (fontSizeSp * 1.34f).sp
     val scale by animateFloatAsState(
         targetValue = if (isActive) 1.04f else 0.94f,
         animationSpec = OnduneSprings.CoverLift,
@@ -484,7 +503,7 @@ private fun AppleLyricLineItem(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                transformOrigin = TransformOrigin(0f, 0.5f)
+                transformOrigin = TransformOrigin(if (isCentered) 0.5f else 0f, 0.5f)
             }
             .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
             .clip(RoundedCornerShape(12.dp))
@@ -497,25 +516,29 @@ private fun AppleLyricLineItem(
                 },
             )
             .padding(vertical = 2.dp),
+        horizontalAlignment = if (isCentered) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         if (isActive && line.isWordByWord && line.words.isNotEmpty()) {
-            // Isolated 120fps reader: ONLY this active line recomposes on each frame!
             ActiveWordByWordLine(
                 line = line,
                 effectivePositionProvider = effectivePositionProvider,
                 activeShadow = activeShadow,
+                fontSizeSp = fontSizeSp,
+                textAlign = textAlign,
             )
         } else {
             Text(
                 text = line.text,
+                textAlign = textAlign,
                 style = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 27.sp,
-                    lineHeight = 36.sp,
+                    fontSize = fontSizeSp.sp,
+                    lineHeight = lineHeightSp,
                     fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
                     letterSpacing = (-0.3).sp,
                     shadow = if (isActive) activeShadow else null,
                 ),
                 color = Color.White.copy(alpha = baseAlpha),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
 
@@ -523,8 +546,10 @@ private fun AppleLyricLineItem(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = line.romanization.orEmpty(),
+                textAlign = textAlign,
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
                 color = Color.White.copy(alpha = if (isActive) 0.72f else baseAlpha * 0.72f),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
 
@@ -532,12 +557,14 @@ private fun AppleLyricLineItem(
             Spacer(Modifier.height(6.dp))
             Text(
                 text = line.translation.orEmpty(),
+                textAlign = textAlign,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 15.5.sp,
-                    lineHeight = 22.sp,
+                    fontSize = (fontSizeSp * 0.58f).coerceIn(13.5f, 18f).sp,
+                    lineHeight = (fontSizeSp * 0.80f).coerceIn(19f, 25f).sp,
                     fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 color = Color.White.copy(alpha = if (isActive) 0.84f else baseAlpha * 0.76f),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -548,13 +575,14 @@ private fun ActiveWordByWordLine(
     line: LyricLine,
     effectivePositionProvider: () -> Long,
     activeShadow: Shadow,
+    fontSizeSp: Float,
+    textAlign: TextAlign,
 ) {
     val effectiveMs = effectivePositionProvider()
     val annotated = buildAnnotatedString {
         line.words.forEach { word ->
             val dur = (word.endMs - word.startMs).coerceAtLeast(1L)
             val raw = ((effectiveMs - word.startMs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-            // Snappy ease-out curve so leading edge illuminates crisply right with vocals
             val eased = 1f - (1f - raw) * (1f - raw) * (1f - raw)
             val wordAlpha = when {
                 raw >= 1f -> 1.0f
@@ -573,12 +601,14 @@ private fun ActiveWordByWordLine(
     }
     Text(
         text = annotated,
+        textAlign = textAlign,
         style = MaterialTheme.typography.headlineMedium.copy(
-            fontSize = 27.sp,
-            lineHeight = 36.sp,
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp * 1.34f).sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.3).sp,
         ),
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 

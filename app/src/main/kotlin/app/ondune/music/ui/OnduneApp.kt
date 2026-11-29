@@ -71,7 +71,10 @@ import app.ondune.music.core.model.Song
 import app.ondune.music.ui.graphics.AppAmbientMeshBackdrop
 import app.ondune.music.ui.graphics.LiquidGlassSurface
 import app.ondune.music.ui.graphics.LocalAppHazeState
+import app.ondune.music.ui.graphics.OnduneSplashOverlay
 import app.ondune.music.ui.graphics.ThemeRevealOverlay
+import app.ondune.music.ui.theme.LyricAlignMode
+import app.ondune.music.ui.theme.LyricFontScale
 import app.ondune.music.ui.graphics.captureViewSnapshot
 import app.ondune.music.ui.graphics.rememberArtworkAtmosphere
 import app.ondune.music.ui.player.AudioFxSheet
@@ -152,6 +155,7 @@ fun OnduneApp(
     val likedOverrides by appViewModel.likedOverrides.collectAsStateWithLifecycle()
     val libraryVersion by appViewModel.libraryVersion.collectAsStateWithLifecycle()
 
+    var showSplash by remember { mutableStateOf(true) }
     var fullPlayerOpen by remember { mutableStateOf(false) }
     var playerDragFraction by remember { mutableFloatStateOf(0f) }
     var songSheetRequest by remember { mutableStateOf<SongSheetRequest?>(null) }
@@ -359,10 +363,14 @@ fun OnduneApp(
                     val vm: SearchViewModel = hiltViewModel()
                     SearchScreen(
                         viewModel = vm,
+                        searchHistory = uiPrefs.searchHistory,
                         currentSongMid = playback.song?.mid,
                         isPlaying = playback.isPlaying,
                         bottomPadding = contentBottomPadding,
                         onBack = { navController.popBackStack() },
+                        onRecordSearch = appViewModel::recordSearchQuery,
+                        onRemoveSearchHistory = appViewModel::removeSearchQuery,
+                        onClearSearchHistory = appViewModel::clearSearchHistory,
                         onPlayQueue = { list, idx -> playOrExpand(list, idx) },
                         onSongMore = { song -> songSheetRequest = SongSheetRequest(song) },
                         onOpenCollection = ::navigateCollection,
@@ -462,11 +470,15 @@ fun OnduneApp(
                         bottomPadding = contentBottomPadding,
                         onBack = { navController.popBackStack() },
                         onOpenAccount = { navController.navigate("account") },
+                        onMessage = appViewModel::emitMessage,
                         onSetMockDataMode = appViewModel::setMockDataMode,
                         onSetPreferredQuality = appViewModel::setPreferredQuality,
                         onSetRememberPlayback = appViewModel::setRememberPlayback,
                         onSetThemeMode = appViewModel::setThemeMode,
                         onSetMotionQuality = appViewModel::setMotionQuality,
+                        onSetPlayerStyle = appViewModel::setPlayerStyle,
+                        onSetLyricAlign = appViewModel::setLyricAlign,
+                        onSetLyricFontScale = appViewModel::setLyricFontScale,
                         onSetIconStyle = appViewModel::setIconStyle,
                     )
                 }
@@ -533,13 +545,16 @@ fun OnduneApp(
             }
             }
 
-            // Full-Screen Immersive Liquid Glass Player Overlay
+            // Full-Screen Immersive Liquid Glass Player Overlay (4 Switchable Flagship Styles!)
             FullPlayerOverlay(
                 visible = fullPlayerOpen,
                 playback = playback,
                 positionMsFlow = appViewModel.positionMs,
                 isLiked = currentLiked,
                 atmosphere = atmosphere,
+                playerStyle = uiPrefs.playerStyle,
+                lyricAlign = uiPrefs.lyricAlign,
+                lyricFontScale = uiPrefs.lyricFontScale,
                 motionQuality = uiPrefs.motionQuality,
                 lyricsState = lyricsState,
                 lyricOffsetMs = lyricOffsetMs,
@@ -549,6 +564,7 @@ fun OnduneApp(
                     fullPlayerOpen = false
                     playerDragFraction = 0f
                 },
+                onSelectPlayerStyle = appViewModel::setPlayerStyle,
                 onTogglePlayPause = appViewModel::togglePlayPause,
                 onSkipNext = appViewModel::skipNext,
                 onSkipPrevious = appViewModel::skipPrevious,
@@ -571,11 +587,28 @@ fun OnduneApp(
                 onNavigateArtist = ::navigateArtist,
                 onToggleTranslation = { appViewModel.setShowTranslation(!uiPrefs.showTranslation) },
                 onToggleRomanization = { appViewModel.setShowRomanization(!uiPrefs.showRomanization) },
+                onCycleLyricAlign = {
+                    val next = if (uiPrefs.lyricAlign == LyricAlignMode.START) LyricAlignMode.CENTER else LyricAlignMode.START
+                    appViewModel.setLyricAlign(next)
+                },
+                onCycleLyricFontScale = {
+                    val entries = LyricFontScale.entries
+                    val next = entries[(entries.indexOf(uiPrefs.lyricFontScale) + 1) % entries.size]
+                    appViewModel.setLyricFontScale(next)
+                },
                 onAdjustLyricOffset = appViewModel::adjustLyricOffset,
                 onResetLyricOffset = appViewModel::resetLyricOffset,
                 onRetryLyrics = appViewModel::reloadCurrentLyrics,
                 onDragProgressChanged = { playerDragFraction = it },
             )
+
+            // MusicOne-inspired Launch Splash Overlay
+            if (showSplash) {
+                OnduneSplashOverlay(
+                    iconStyle = uiPrefs.iconStyle,
+                    onFinished = { showSplash = false },
+                )
+            }
 
             // True Screen-Snapshot Circular Ripple Theme Reveal
             val reveal = themeReveal

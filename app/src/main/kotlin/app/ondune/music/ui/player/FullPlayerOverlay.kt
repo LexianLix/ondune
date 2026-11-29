@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -14,10 +13,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -52,9 +53,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -89,10 +90,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -122,8 +127,11 @@ import app.ondune.music.ui.graphics.LiquidGlassSurface
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.graphics.OnduneWaveformSlider
 import app.ondune.music.ui.state.LyricsUiState
+import app.ondune.music.ui.theme.LyricAlignMode
+import app.ondune.music.ui.theme.LyricFontScale
 import app.ondune.music.ui.theme.MotionQuality
 import app.ondune.music.ui.theme.OnduneSprings
+import app.ondune.music.ui.theme.PlayerStyle
 import app.ondune.music.ui.theme.applePressable
 import app.ondune.music.ui.theme.artistLine
 import app.ondune.music.ui.theme.formatDurationMs
@@ -150,12 +158,16 @@ fun FullPlayerOverlay(
     positionMsFlow: StateFlow<Long>,
     isLiked: Boolean,
     atmosphere: ArtworkAtmosphere,
+    playerStyle: PlayerStyle,
+    lyricAlign: LyricAlignMode,
+    lyricFontScale: LyricFontScale,
     motionQuality: MotionQuality,
     lyricsState: LyricsUiState,
     lyricOffsetMs: Long,
     showTranslation: Boolean,
     showRomanization: Boolean,
     onDismiss: () -> Unit,
+    onSelectPlayerStyle: (PlayerStyle) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -173,6 +185,8 @@ fun FullPlayerOverlay(
     onNavigateArtist: (String) -> Unit,
     onToggleTranslation: () -> Unit,
     onToggleRomanization: () -> Unit,
+    onCycleLyricAlign: () -> Unit,
+    onCycleLyricFontScale: () -> Unit,
     onAdjustLyricOffset: (Long) -> Unit,
     onResetLyricOffset: () -> Unit,
     onRetryLyrics: () -> Unit,
@@ -191,7 +205,7 @@ fun FullPlayerOverlay(
     ) {
         val song = playback.song ?: return@AnimatedVisibility
         var mode by remember { mutableStateOf(FullPlayerPageMode.ARTWORK) }
-        var vinylMode by remember { mutableStateOf(false) }
+        var showStyleBar by remember { mutableStateOf(false) }
         var showCoverPreview by remember { mutableStateOf(false) }
 
         val playerHazeState = remember { HazeState() }
@@ -203,10 +217,10 @@ fun FullPlayerOverlay(
         }
 
         BackHandler(enabled = true) {
-            if (mode != FullPlayerPageMode.ARTWORK) {
-                mode = FullPlayerPageMode.ARTWORK
-            } else {
-                onDismiss()
+            when {
+                showStyleBar -> showStyleBar = false
+                mode != FullPlayerPageMode.ARTWORK -> mode = FullPlayerPageMode.ARTWORK
+                else -> onDismiss()
             }
         }
 
@@ -237,6 +251,15 @@ fun FullPlayerOverlay(
             )
         }
 
+        val isPosterArtwork = mode == FullPlayerPageMode.ARTWORK && playerStyle == PlayerStyle.FULL_BLEED_POSTER
+        val posterBreath = rememberInfiniteTransition(label = "posterZoom")
+        val posterScale by posterBreath.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.06f,
+            animationSpec = infiniteRepeatable(tween(9000, easing = FastOutSlowInEasing), AnimRepeatMode.Reverse),
+            label = "posterScale",
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -247,7 +270,7 @@ fun FullPlayerOverlay(
                 }
                 .clip(RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius))
         ) {
-            // Dual-Layer Living Backdrop registered as Haze Source for true Liquid Glass controls
+            // Backdrop registered as Haze Source so every Liquid Glass panel genuinely refracts it!
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -259,31 +282,63 @@ fun FullPlayerOverlay(
                     motionQuality = motionQuality,
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (!song.coverUrl.isNullOrBlank()) {
+                if (isPosterArtwork && !song.coverUrl.isNullOrBlank()) {
+                    // Style C: Full-Bleed Crisp Editorial Album Poster Background
                     AsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
                             .data(song.coverUrl)
-                            .crossfade(700)
+                            .crossfade(550)
                             .build(),
-                        contentDescription = null,
+                        contentDescription = song.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .blur(76.dp)
-                            .graphicsLayer { alpha = 0.24f },
+                            .graphicsLayer {
+                                val s = if (playback.isPlaying) posterScale else 1.0f
+                                scaleX = s
+                                scaleY = s
+                            },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color.Black.copy(alpha = 0.36f),
+                                    0.32f to Color.Transparent,
+                                    0.58f to Color.Black.copy(alpha = 0.38f),
+                                    0.82f to Color.Black.copy(alpha = 0.78f),
+                                    1.0f to Color.Black.copy(alpha = 0.90f),
+                                )
+                            )
+                    )
+                } else {
+                    if (!song.coverUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(song.coverUrl)
+                                .crossfade(700)
+                                .build(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .blur(72.dp)
+                                .graphicsLayer { alpha = 0.28f },
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color.Black.copy(alpha = 0.22f),
+                                    0.48f to Color.Black.copy(alpha = 0.14f),
+                                    1.0f to Color.Black.copy(alpha = 0.46f),
+                                )
+                            )
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.20f),
-                                0.48f to Color.Black.copy(alpha = 0.14f),
-                                1.0f to Color.Black.copy(alpha = 0.44f),
-                            )
-                        )
-                )
             }
 
             Column(
@@ -292,7 +347,7 @@ fun FullPlayerOverlay(
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                // Flagship Top Bar: Liquid Glass Dismiss · Liquid Glass Mode Switcher · Vinyl Mode Toggle
+                // Top Bar: Liquid Glass Dismiss · Mode Switcher · 4-Style Selector Toggle
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -322,66 +377,186 @@ fun FullPlayerOverlay(
                     )
 
                     LiquidGlassCircleButton(
-                        onClick = {
-                            if (mode == FullPlayerPageMode.ARTWORK) {
-                                vinylMode = !vinylMode
-                            } else {
-                                onOpenMoreSheet(song)
-                            }
-                        },
+                        onClick = { showStyleBar = !showStyleBar },
                         size = 38.dp,
                         hazeState = playerHazeState,
                         darkGlass = true,
                     ) {
                         Icon(
-                            imageVector = if (mode == FullPlayerPageMode.ARTWORK) Icons.Rounded.Album else Icons.Rounded.MoreHoriz,
-                            contentDescription = if (mode == FullPlayerPageMode.ARTWORK) "切换黑胶唱片/封面" else "更多",
-                            tint = if (vinylMode && mode == FullPlayerPageMode.ARTWORK) atmosphere.accent else Color.White,
-                            modifier = Modifier.size(20.dp),
+                            imageVector = Icons.Rounded.AutoAwesomeMosaic,
+                            contentDescription = "切换播放器风格",
+                            tint = if (showStyleBar) Color(0xFF7DD3FC) else Color.White,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }
 
-                // Upper Stage: Artwork Showcase / 120fps Synced Lyrics / Queue
+                // Expandable 4-Style Transparent Liquid Glass Switcher Strip
+                AnimatedVisibility(
+                    visible = showStyleBar,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+                ) {
+                    LiquidGlassSurface(
+                        shape = RoundedCornerShape(20.dp),
+                        hazeState = playerHazeState,
+                        darkGlass = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            PlayerStyle.entries.forEach { candidate ->
+                                val selected = candidate == playerStyle
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (selected) Color.White.copy(alpha = 0.28f) else Color.Transparent)
+                                        .border(
+                                            width = if (selected) 0.8.dp else 0.dp,
+                                            color = if (selected) Color.White.copy(alpha = 0.55f) else Color.Transparent,
+                                            shape = RoundedCornerShape(14.dp),
+                                        )
+                                        .applePressable(pressedScale = 0.92f) {
+                                            onSelectPlayerStyle(candidate)
+                                            mode = FullPlayerPageMode.ARTWORK
+                                            showStyleBar = false
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = candidate.shortLabel,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Main Upper Stage: 4 Switchable Artwork Styles / Fullscreen Lyrics / Queue
                 AnimatedContent(
-                    targetState = mode,
+                    targetState = mode to playerStyle,
                     transitionSpec = {
                         (fadeIn(tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = tween(240))) togetherWith
                             (fadeOut(tween(170)) + scaleOut(targetScale = 0.98f, animationSpec = tween(170)))
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .then(if (mode == FullPlayerPageMode.ARTWORK) verticalDismissModifier else Modifier),
+                        .then(if (mode == FullPlayerPageMode.ARTWORK && playerStyle != PlayerStyle.SPLIT_LYRIC_STAGE) verticalDismissModifier else Modifier),
                     label = "fullPlayerStage",
-                ) { currentMode ->
+                ) { (currentMode, activeStyle) ->
                     when (currentMode) {
                         FullPlayerPageMode.ARTWORK -> {
-                            ArtworkPagerHeroStage(
-                                song = song,
-                                queue = playback.queue.ifEmpty { listOf(song) },
-                                queueIndex = playback.queueIndex.coerceAtLeast(0),
-                                isPlaying = playback.isPlaying,
-                                isLiked = isLiked,
-                                vinylMode = vinylMode,
-                                qualityLabel = playback.quality.shortLabel,
-                                atmosphere = atmosphere,
-                                hazeState = playerHazeState,
-                                lyricsState = lyricsState,
-                                positionMsFlow = positionMsFlow,
-                                lyricOffsetMs = lyricOffsetMs,
-                                onToggleLike = onToggleLike,
-                                onOpenMore = { onOpenMoreSheet(song) },
-                                onOpenQuality = onOpenQualitySheet,
-                                onOpenLyrics = { mode = FullPlayerPageMode.LYRICS },
-                                onOpenCoverPreview = { showCoverPreview = true },
-                                onSelectQueueIndex = onJumpToQueueIndex,
-                                onNavigateArtist = {
-                                    song.artists.firstOrNull()?.mid?.let { mid ->
-                                        onDismiss()
-                                        onNavigateArtist(mid)
-                                    }
-                                },
-                            )
+                            when (activeStyle) {
+                                PlayerStyle.AURORA_GLASS -> AuroraGlassCoverStage(
+                                    song = song,
+                                    queue = playback.queue.ifEmpty { listOf(song) },
+                                    queueIndex = playback.queueIndex.coerceAtLeast(0),
+                                    isPlaying = playback.isPlaying,
+                                    isLiked = isLiked,
+                                    qualityLabel = playback.quality.shortLabel,
+                                    atmosphere = atmosphere,
+                                    hazeState = playerHazeState,
+                                    lyricsState = lyricsState,
+                                    positionMsFlow = positionMsFlow,
+                                    lyricOffsetMs = lyricOffsetMs,
+                                    onToggleLike = onToggleLike,
+                                    onOpenMore = { onOpenMoreSheet(song) },
+                                    onOpenQuality = onOpenQualitySheet,
+                                    onOpenLyrics = { mode = FullPlayerPageMode.LYRICS },
+                                    onOpenCoverPreview = { showCoverPreview = true },
+                                    onSelectQueueIndex = onJumpToQueueIndex,
+                                    onNavigateArtist = {
+                                        song.artists.firstOrNull()?.mid?.let { mid ->
+                                            onDismiss()
+                                            onNavigateArtist(mid)
+                                        }
+                                    },
+                                )
+
+                                PlayerStyle.VINYL_TURNTABLE -> VinylTurntableStage(
+                                    song = song,
+                                    isPlaying = playback.isPlaying,
+                                    isLiked = isLiked,
+                                    qualityLabel = playback.quality.shortLabel,
+                                    atmosphere = atmosphere,
+                                    hazeState = playerHazeState,
+                                    lyricsState = lyricsState,
+                                    positionMsFlow = positionMsFlow,
+                                    lyricOffsetMs = lyricOffsetMs,
+                                    onToggleLike = onToggleLike,
+                                    onOpenMore = { onOpenMoreSheet(song) },
+                                    onOpenQuality = onOpenQualitySheet,
+                                    onOpenLyrics = { mode = FullPlayerPageMode.LYRICS },
+                                    onOpenCoverPreview = { showCoverPreview = true },
+                                    onNavigateArtist = {
+                                        song.artists.firstOrNull()?.mid?.let { mid ->
+                                            onDismiss()
+                                            onNavigateArtist(mid)
+                                        }
+                                    },
+                                )
+
+                                PlayerStyle.FULL_BLEED_POSTER -> FullBleedPosterStage(
+                                    song = song,
+                                    isLiked = isLiked,
+                                    qualityLabel = playback.quality.shortLabel,
+                                    hazeState = playerHazeState,
+                                    lyricsState = lyricsState,
+                                    positionMsFlow = positionMsFlow,
+                                    lyricOffsetMs = lyricOffsetMs,
+                                    onToggleLike = onToggleLike,
+                                    onOpenMore = { onOpenMoreSheet(song) },
+                                    onOpenQuality = onOpenQualitySheet,
+                                    onOpenLyrics = { mode = FullPlayerPageMode.LYRICS },
+                                    onOpenCoverPreview = { showCoverPreview = true },
+                                    onNavigateArtist = {
+                                        song.artists.firstOrNull()?.mid?.let { mid ->
+                                            onDismiss()
+                                            onNavigateArtist(mid)
+                                        }
+                                    },
+                                )
+
+                                PlayerStyle.SPLIT_LYRIC_STAGE -> SplitLyricStage(
+                                    song = song,
+                                    isPlaying = playback.isPlaying,
+                                    playbackSpeed = playback.speed,
+                                    isLiked = isLiked,
+                                    qualityLabel = playback.quality.shortLabel,
+                                    hazeState = playerHazeState,
+                                    lyricsState = lyricsState,
+                                    positionMsFlow = positionMsFlow,
+                                    lyricOffsetMs = lyricOffsetMs,
+                                    showTranslation = showTranslation,
+                                    showRomanization = showRomanization,
+                                    motionQuality = motionQuality,
+                                    lyricFontScale = lyricFontScale,
+                                    onSeekTo = onSeekTo,
+                                    onToggleLike = onToggleLike,
+                                    onOpenMore = { onOpenMoreSheet(song) },
+                                    onOpenQuality = onOpenQualitySheet,
+                                    onExpandFullLyrics = { mode = FullPlayerPageMode.LYRICS },
+                                    onOpenCoverPreview = { showCoverPreview = true },
+                                    onNavigateArtist = {
+                                        song.artists.firstOrNull()?.mid?.let { mid ->
+                                            onDismiss()
+                                            onNavigateArtist(mid)
+                                        }
+                                    },
+                                )
+                            }
                         }
 
                         FullPlayerPageMode.LYRICS -> {
@@ -402,11 +577,15 @@ fun FullPlayerOverlay(
                                     showTranslation = showTranslation,
                                     showRomanization = showRomanization,
                                     motionQuality = motionQuality,
+                                    lyricAlign = lyricAlign,
+                                    lyricFontScale = lyricFontScale,
                                     onSeekTo = onSeekTo,
                                     onToggleTranslation = onToggleTranslation,
                                     onToggleRomanization = onToggleRomanization,
                                     onAdjustOffset = onAdjustLyricOffset,
                                     onResetOffset = onResetLyricOffset,
+                                    onCycleAlign = onCycleLyricAlign,
+                                    onCycleFontScale = onCycleLyricFontScale,
                                     onRetry = onRetryLyrics,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -437,11 +616,12 @@ fun FullPlayerOverlay(
                     }
                 }
 
-                // Isolated Waveform Progress + Liquid Glass Transport Controls
+                // Unified Transparent Crystal Liquid Glass Control Island
                 if (mode != FullPlayerPageMode.QUEUE) {
-                    PlayerWaveformAndTransportDeck(
+                    CrystalControlIsland(
                         playback = playback,
                         positionMsFlow = positionMsFlow,
+                        activeMode = mode,
                         hazeState = playerHazeState,
                         onSeekTo = onSeekTo,
                         onToggleShuffle = onToggleShuffle,
@@ -449,24 +629,27 @@ fun FullPlayerOverlay(
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipNext = onSkipNext,
                         onCycleRepeat = onCycleRepeat,
+                        onToggleLyrics = {
+                            mode = if (mode == FullPlayerPageMode.LYRICS) FullPlayerPageMode.ARTWORK else FullPlayerPageMode.LYRICS
+                        },
+                        onOpenAudioFx = onOpenAudioFxSheet,
+                        onOpenComments = onOpenCommentsSheet,
+                        onToggleQueue = {
+                            mode = if (mode == FullPlayerPageMode.QUEUE) FullPlayerPageMode.ARTWORK else FullPlayerPageMode.QUEUE
+                        },
+                    )
+                } else {
+                    FullPlayerBottomDock(
+                        activeMode = mode,
+                        hasSleepTimer = playback.sleepRemainingMs != null,
+                        speed = playback.speed,
+                        hazeState = playerHazeState,
+                        onToggleLyrics = { mode = FullPlayerPageMode.LYRICS },
+                        onOpenAudioFx = onOpenAudioFxSheet,
+                        onOpenComments = onOpenCommentsSheet,
+                        onToggleQueue = { mode = FullPlayerPageMode.ARTWORK },
                     )
                 }
-
-                // Liquid Glass Bottom Action Capsule
-                FullPlayerBottomDock(
-                    activeMode = mode,
-                    hasSleepTimer = playback.sleepRemainingMs != null,
-                    speed = playback.speed,
-                    hazeState = playerHazeState,
-                    onToggleLyrics = {
-                        mode = if (mode == FullPlayerPageMode.LYRICS) FullPlayerPageMode.ARTWORK else FullPlayerPageMode.LYRICS
-                    },
-                    onOpenAudioFx = onOpenAudioFxSheet,
-                    onOpenComments = onOpenCommentsSheet,
-                    onToggleQueue = {
-                        mode = if (mode == FullPlayerPageMode.QUEUE) FullPlayerPageMode.ARTWORK else FullPlayerPageMode.QUEUE
-                    },
-                )
             }
         }
 
@@ -480,206 +663,16 @@ fun FullPlayerOverlay(
     }
 }
 
+// =========================================================================
+// STYLE A: Apple Music iOS 26 Aurora Liquid Glass Floating Cover Stage
+// =========================================================================
 @Composable
-private fun PlayerWaveformAndTransportDeck(
-    playback: PlaybackState,
-    positionMsFlow: StateFlow<Long>,
-    hazeState: HazeState,
-    onSeekTo: (Long) -> Unit,
-    onToggleShuffle: () -> Unit,
-    onSkipPrevious: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onSkipNext: () -> Unit,
-    onCycleRepeat: () -> Unit,
-) {
-    // Only this tiny leaf composable collects positionMsFlow!
-    val positionMs by positionMsFlow.collectAsStateWithLifecycle()
-    var scrubPreviewFraction by remember { mutableStateOf<Float?>(null) }
-
-    val safeDuration = playback.durationMs.coerceAtLeast(1L)
-    val liveFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-    val displayFraction = scrubPreviewFraction ?: liveFraction
-    val displayPosMs = (displayFraction * safeDuration).toLong()
-    val remainMs = (safeDuration - displayPosMs).coerceAtLeast(0L)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp),
-    ) {
-        // Floating Liquid Glass Time Tooltip while scrubbing
-        AnimatedVisibility(
-            visible = scrubPreviewFraction != null,
-            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.85f),
-            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.85f),
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        ) {
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(14.dp),
-                hazeState = hazeState,
-                darkGlass = true,
-                modifier = Modifier.padding(bottom = 2.dp),
-            ) {
-                Text(
-                    text = "${formatDurationMs(displayPosMs)} / ${formatDurationMs(safeDuration)}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-            }
-        }
-
-        OnduneWaveformSlider(
-            value = liveFraction,
-            isPlaying = playback.isPlaying,
-            isBuffering = playback.isBuffering,
-            onSeekCommit = { frac -> onSeekTo((frac * safeDuration).toLong()) },
-            onScrubPreview = { scrubPreviewFraction = it },
-            activeColor = Color.White,
-            inactiveColor = Color.White.copy(alpha = 0.24f),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = formatDurationMs(displayPosMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = if (scrubPreviewFraction != null) 0.96f else 0.64f),
-            )
-            Text(
-                text = "-${formatDurationMs(remainMs)}",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = if (scrubPreviewFraction != null) 0.96f else 0.64f),
-            )
-        }
-
-        playback.error?.let { err ->
-            Spacer(Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x55FF375F))
-                    .border(0.6.dp, Color(0x88FF6B8A), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = err.kind.toFriendlyMessage(err.detail),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // 5-Button Transport Row centered around a 68dp Luminous Liquid Glass Play Orb
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .applePressable(pressedScale = 0.84f, onClick = onToggleShuffle),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shuffle,
-                    contentDescription = "随机播放",
-                    tint = if (playback.shuffle) Color.White else Color.White.copy(alpha = 0.46f),
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .applePressable(pressedScale = 0.80f, onClick = onSkipPrevious),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一首", tint = Color.White, modifier = Modifier.size(38.dp))
-            }
-
-            // Luminous Liquid Glass Play/Pause Orb
-            LiquidGlassSurface(
-                shape = CircleShape,
-                hazeState = hazeState,
-                darkGlass = true,
-                borderWidth = 1.2.dp,
-                modifier = Modifier
-                    .size(68.dp)
-                    .applePressable(pressedScale = 0.86f, onClick = onTogglePlayPause),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (playback.isBuffering) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.6.dp,
-                        modifier = Modifier.size(26.dp),
-                    )
-                } else {
-                    AnimatedContent(
-                        targetState = playback.isPlaying,
-                        transitionSpec = {
-                            (fadeIn(tween(140)) + scaleIn(initialScale = 0.7f)) togetherWith
-                                (fadeOut(tween(110)) + scaleOut(targetScale = 0.7f))
-                        },
-                        label = "fullPlayOrbIcon",
-                    ) { playing ->
-                        Icon(
-                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playing) "暂停" else "播放",
-                            tint = Color.White,
-                            modifier = Modifier.size(38.dp),
-                        )
-                    }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .applePressable(pressedScale = 0.80f, onClick = onSkipNext),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(38.dp))
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .applePressable(pressedScale = 0.84f, onClick = onCycleRepeat),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (playback.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                    contentDescription = "循环模式",
-                    tint = if (playback.repeatMode == RepeatMode.OFF) Color.White.copy(alpha = 0.46f) else Color.White,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ArtworkPagerHeroStage(
+private fun AuroraGlassCoverStage(
     song: Song,
     queue: List<Song>,
     queueIndex: Int,
     isPlaying: Boolean,
     isLiked: Boolean,
-    vinylMode: Boolean,
     qualityLabel: String,
     atmosphere: ArtworkAtmosphere,
     hazeState: HazeState,
@@ -703,7 +696,6 @@ private fun ArtworkPagerHeroStage(
             runCatching { pagerState.animateScrollToPage(safeIndex) }
         }
     }
-
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
@@ -720,43 +712,14 @@ private fun ArtworkPagerHeroStage(
         animationSpec = OnduneSprings.CoverLift,
         label = "coverLift",
     )
-    val coverShadow by animateDpAsState(
-        targetValue = if (isPlaying) 28.dp else 10.dp,
-        label = "coverShadow",
-    )
-    val heartScale by animateFloatAsState(
-        targetValue = if (isLiked) 1.18f else 1.0f,
-        animationSpec = OnduneSprings.Bouncy,
-        label = "heartBounce",
-    )
+    val coverShadow by animateDpAsState(targetValue = if (isPlaying) 28.dp else 10.dp, label = "coverShadow")
     val haloTransition = rememberInfiniteTransition(label = "coverHalo")
     val haloPulse by haloTransition.animateFloat(
         initialValue = 0.24f,
         targetValue = 0.54f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2500, easing = FastOutSlowInEasing),
-            repeatMode = AnimRepeatMode.Reverse,
-        ),
+        animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), AnimRepeatMode.Reverse),
         label = "haloAlpha",
     )
-
-    // Smooth continuous vinyl rotation when vinylMode && isPlaying
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var vinylDegrees by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(lifecycleOwner, vinylMode, isPlaying) {
-        if (!vinylMode || !isPlaying) return@LaunchedEffect
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var lastNs = 0L
-            while (isActive) {
-                val now = withFrameNanos { it }
-                if (lastNs != 0L) {
-                    val dt = ((now - lastNs) / 1_000_000_000f).coerceAtMost(0.05f)
-                    vinylDegrees = (vinylDegrees + dt * 20f) % 360f
-                }
-                lastNs = now
-            }
-        }
-    }
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -776,10 +739,7 @@ private fun ArtworkPagerHeroStage(
             val depthScale = (1f - absOff * 0.14f) * (if (page == pagerState.currentPage) coverScale else 0.88f)
             val depthAlpha = 1f - absOff * 0.44f
 
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (page == pagerState.currentPage && isPlaying) {
                     Box(
                         modifier = Modifier
@@ -792,210 +752,60 @@ private fun ArtworkPagerHeroStage(
                             }
                             .background(
                                 Brush.radialGradient(
-                                    colors = listOf(
-                                        atmosphere.accent.copy(alpha = 0.72f),
-                                        atmosphere.primary.copy(alpha = 0.34f),
-                                        Color.Transparent,
-                                    )
+                                    listOf(atmosphere.accent.copy(alpha = 0.72f), atmosphere.primary.copy(alpha = 0.34f), Color.Transparent)
                                 ),
                                 shape = CircleShape,
                             )
                     )
                 }
-
-                AnimatedContent(
-                    targetState = vinylMode,
-                    transitionSpec = {
-                        (fadeIn(tween(260)) + scaleIn(initialScale = 0.88f)) togetherWith
-                            (fadeOut(tween(180)) + scaleOut(targetScale = 0.92f))
-                    },
-                    label = "coverOrVinyl",
-                ) { isVinyl ->
-                    if (isVinyl) {
-                        // Salt Player–inspired Translucent Vinyl Disc Stage
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.96f)
-                                .aspectRatio(1f)
-                                .graphicsLayer {
-                                    scaleX = depthScale
-                                    scaleY = depthScale
-                                    alpha = depthAlpha
-                                    rotationZ = if (page == pagerState.currentPage) vinylDegrees else 0f
-                                }
-                                .pointerInput(pageSong.mid) {
-                                    detectTapGestures(
-                                        onTap = { onOpenLyrics() },
-                                        onLongPress = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onOpenCoverPreview()
-                                        },
-                                    )
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Canvas(Modifier.fillMaxSize()) {
-                                val r = size.minDimension / 2f
-                                drawCircle(
-                                    brush = Brush.sweepGradient(
-                                        listOf(
-                                            Color(0xFF14161D),
-                                            Color(0xFF2B2F3D),
-                                            Color(0xFF101218),
-                                            Color(0xFF33384A),
-                                            Color(0xFF14161D),
-                                        )
-                                    ),
-                                    radius = r,
-                                )
-                                // Fine specular vinyl grooves
-                                listOf(0.92f, 0.84f, 0.76f, 0.68f).forEach { frac ->
-                                    drawCircle(
-                                        color = Color.White.copy(alpha = 0.09f),
-                                        radius = r * frac,
-                                        style = Stroke(width = 1.dp.toPx()),
-                                    )
-                                }
-                                drawCircle(
-                                    color = Color.White.copy(alpha = 0.34f),
-                                    radius = r - 1.dp.toPx(),
-                                    style = Stroke(width = 1.4.dp.toPx()),
-                                )
-                            }
-                            OnduneArtwork(
-                                url = pageSong.coverUrl,
-                                contentDescription = pageSong.title,
-                                shape = CircleShape,
-                                borderWidth = 2.dp,
-                                borderColor = Color.White.copy(alpha = 0.45f),
-                                modifier = Modifier.fillMaxWidth(0.64f).aspectRatio(1f),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF0E1016))
-                                    .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-                            )
-                        }
-                    } else {
-                        // Flagship Floating Album Cover with Diagonal Specular Glass Rim
-                        OnduneArtwork(
-                            url = pageSong.coverUrl,
-                            contentDescription = pageSong.title,
-                            shape = RoundedCornerShape(26.dp),
-                            borderWidth = 1.1.dp,
-                            borderColor = Color.White.copy(alpha = 0.34f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1f)
-                                .graphicsLayer {
-                                    scaleX = depthScale
-                                    scaleY = depthScale
-                                    alpha = depthAlpha
-                                    rotationY = pageOffset * -12f
-                                    cameraDistance = 14f * density
-                                }
-                                .shadow(
-                                    elevation = if (page == pagerState.currentPage) coverShadow else 8.dp,
-                                    shape = RoundedCornerShape(26.dp),
-                                    ambientColor = atmosphere.accent.copy(alpha = 0.75f),
-                                    spotColor = Color.Black.copy(alpha = 0.75f),
-                                )
-                                .pointerInput(pageSong.mid) {
-                                    detectTapGestures(
-                                        onTap = { onOpenLyrics() },
-                                        onLongPress = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onOpenCoverPreview()
-                                        },
-                                    )
-                                },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Song Info + Quality Pill + Liquid Glass Heart & More
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = song.title,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 23.sp, fontWeight = FontWeight.ExtraBold),
-                    color = Color.White,
-                    maxLines = 1,
-                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = song.artistLine,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White.copy(alpha = 0.74f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .applePressable(pressedScale = 0.98f, onClick = onNavigateArtist),
-                    )
-                    LiquidGlassSurface(
-                        shape = RoundedCornerShape(8.dp),
-                        hazeState = hazeState,
-                        darkGlass = true,
-                        borderWidth = 0.7.dp,
-                        modifier = Modifier.applePressable(pressedScale = 0.90f, onClick = onOpenQuality),
-                    ) {
-                        Text(
-                            text = qualityLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                            color = Color.White.copy(alpha = 0.92f),
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-            LiquidGlassCircleButton(
-                onClick = onToggleLike,
-                size = 40.dp,
-                hazeState = hazeState,
-                darkGlass = true,
-            ) {
-                Icon(
-                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = if (isLiked) "取消喜欢" else "喜欢",
-                    tint = if (isLiked) Color(0xFFFF4D6D) else Color.White,
+                OnduneArtwork(
+                    url = pageSong.coverUrl,
+                    contentDescription = pageSong.title,
+                    shape = RoundedCornerShape(28.dp),
+                    borderWidth = 1.1.dp,
+                    borderColor = Color.White.copy(alpha = 0.40f),
                     modifier = Modifier
-                        .size(21.dp)
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
                         .graphicsLayer {
-                            scaleX = heartScale
-                            scaleY = heartScale
+                            scaleX = depthScale
+                            scaleY = depthScale
+                            alpha = depthAlpha
+                            rotationY = pageOffset * -12f
+                            cameraDistance = 14f * density
+                        }
+                        .shadow(
+                            elevation = if (page == pagerState.currentPage) coverShadow else 8.dp,
+                            shape = RoundedCornerShape(28.dp),
+                            ambientColor = atmosphere.accent.copy(alpha = 0.75f),
+                            spotColor = Color.Black.copy(alpha = 0.75f),
+                        )
+                        .pointerInput(pageSong.mid) {
+                            detectTapGestures(
+                                onTap = { onOpenLyrics() },
+                                onLongPress = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onOpenCoverPreview()
+                                },
+                            )
                         },
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            LiquidGlassCircleButton(
-                onClick = onOpenMore,
-                size = 40.dp,
-                hazeState = hazeState,
-                darkGlass = true,
-            ) {
-                Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(20.dp))
-            }
         }
 
-        Spacer(Modifier.height(10.dp))
+        PlayerSongInfoBar(
+            song = song,
+            isLiked = isLiked,
+            qualityLabel = qualityLabel,
+            hazeState = hazeState,
+            onToggleLike = onToggleLike,
+            onOpenMore = onOpenMore,
+            onOpenQuality = onOpenQuality,
+            onNavigateArtist = onNavigateArtist,
+        )
 
-        // Live Single-Line Synced Lyric Preview Capsule (tap -> full lyrics!)
+        Spacer(Modifier.height(8.dp))
+
         LiveLyricPreviewCapsule(
             lyricsState = lyricsState,
             positionMsFlow = positionMsFlow,
@@ -1004,7 +814,820 @@ private fun ArtworkPagerHeroStage(
             onClick = onOpenLyrics,
         )
 
+        Spacer(Modifier.height(6.dp))
+    }
+}
+
+// =========================================================================
+// STYLE B: Salt Player Sculpted Vinyl Turntable + Mechanical Tonearm Stage
+// =========================================================================
+@Composable
+private fun VinylTurntableStage(
+    song: Song,
+    isPlaying: Boolean,
+    isLiked: Boolean,
+    qualityLabel: String,
+    atmosphere: ArtworkAtmosphere,
+    hazeState: HazeState,
+    lyricsState: LyricsUiState,
+    positionMsFlow: StateFlow<Long>,
+    lyricOffsetMs: Long,
+    onToggleLike: () -> Unit,
+    onOpenMore: () -> Unit,
+    onOpenQuality: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenCoverPreview: () -> Unit,
+    onNavigateArtist: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var vinylDegrees by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(lifecycleOwner, isPlaying) {
+        if (!isPlaying) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var lastNs = 0L
+            while (isActive) {
+                val now = withFrameNanos { it }
+                if (lastNs != 0L) {
+                    val dt = ((now - lastNs) / 1_000_000_000f).coerceAtMost(0.05f)
+                    vinylDegrees = (vinylDegrees + dt * 22f) % 360f
+                }
+                lastNs = now
+            }
+        }
+    }
+
+    // Mechanical Tonearm angle: -28° parked when paused -> +4° resting on groove when playing
+    val tonearmAngle by animateFloatAsState(
+        targetValue = if (isPlaying) 4f else -28f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 170f),
+        label = "tonearmDrop",
+    )
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            // Subtle warm turntable rim glow
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.84f)
+                    .aspectRatio(1f)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(atmosphere.accent.copy(alpha = 0.36f), Color.Transparent)
+                        ),
+                        shape = CircleShape,
+                    )
+            )
+
+            // Spinning Precision-Grooved Vinyl Disc
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.82f)
+                    .aspectRatio(1f)
+                    .graphicsLayer { rotationZ = vinylDegrees }
+                    .pointerInput(song.mid) {
+                        detectTapGestures(
+                            onTap = { onOpenLyrics() },
+                            onLongPress = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onOpenCoverPreview()
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val r = size.minDimension / 2f
+                    // Outer transparent crystal platter halo
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.14f),
+                        radius = r,
+                        style = Stroke(width = 6.dp.toPx()),
+                    )
+                    // Anisotropic metallic vinyl sheen
+                    drawCircle(
+                        brush = Brush.sweepGradient(
+                            listOf(
+                                Color(0xFF0E1016),
+                                Color(0xFF282D3B),
+                                Color(0xFF0A0C11),
+                                Color(0xFF343A4C),
+                                Color(0xFF0E1016),
+                            )
+                        ),
+                        radius = r - 3.dp.toPx(),
+                    )
+                    // Micro vinyl grooves
+                    listOf(0.92f, 0.87f, 0.82f, 0.77f, 0.72f, 0.67f).forEach { frac ->
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.085f),
+                            radius = r * frac,
+                            style = Stroke(width = 0.8.dp.toPx()),
+                        )
+                    }
+                    // Specular rim catch
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.42f),
+                        radius = r - 3.dp.toPx(),
+                        style = Stroke(width = 1.2.dp.toPx()),
+                    )
+                }
+
+                OnduneArtwork(
+                    url = song.coverUrl,
+                    contentDescription = song.title,
+                    shape = CircleShape,
+                    borderWidth = 2.dp,
+                    borderColor = Color.White.copy(alpha = 0.50f),
+                    modifier = Modifier.fillMaxWidth(0.62f).aspectRatio(1f),
+                )
+
+                // Metallic spindle center
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF14161F))
+                        .border(2.dp, Color.White.copy(alpha = 0.65f), CircleShape)
+                )
+            }
+
+            // Articulated Metallic Mechanical Tonearm anchored at top-right!
+            Canvas(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 6.dp)
+                    .size(width = 120.dp, height = 180.dp)
+            ) {
+                val pivot = Offset(size.width * 0.74f, size.height * 0.14f)
+                // Tonearm pivot base
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFFE5E9F0), Color(0xFF7B8396), Color(0xFF2E3340)),
+                        center = pivot,
+                        radius = 18.dp.toPx(),
+                    ),
+                    radius = 16.dp.toPx(),
+                    center = pivot,
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.65f),
+                    radius = 16.dp.toPx(),
+                    center = pivot,
+                    style = Stroke(width = 1.2.dp.toPx()),
+                )
+
+                rotate(degrees = tonearmAngle, pivot = pivot) {
+                    val elbow = Offset(pivot.x - 16.dp.toPx(), pivot.y + 84.dp.toPx())
+                    val head = Offset(elbow.x - 24.dp.toPx(), elbow.y + 34.dp.toPx())
+                    // Arm shadow
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.35f),
+                        start = pivot + Offset(3f, 5f),
+                        end = elbow + Offset(3f, 5f),
+                        strokeWidth = 5.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    // Brushed silver tonearm shaft
+                    drawLine(
+                        brush = Brush.linearGradient(listOf(Color(0xFFF3F6FA), Color(0xFFB4BDCB)), start = pivot, end = elbow),
+                        start = pivot,
+                        end = elbow,
+                        strokeWidth = 4.6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = Color(0xFFDDE3EC),
+                        start = elbow,
+                        end = head,
+                        strokeWidth = 4.2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    // Cartridge headshell
+                    drawRoundRect(
+                        color = Color(0xFF1E222E),
+                        topLeft = Offset(head.x - 8.dp.toPx(), head.y - 6.dp.toPx()),
+                        size = Size(16.dp.toPx(), 24.dp.toPx()),
+                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                    )
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.6f),
+                        topLeft = Offset(head.x - 8.dp.toPx(), head.y - 6.dp.toPx()),
+                        size = Size(16.dp.toPx(), 24.dp.toPx()),
+                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
+                }
+
+                // Center pivot cap
+                drawCircle(color = Color(0xFFF6F8FC), radius = 5.dp.toPx(), center = pivot)
+            }
+        }
+
+        PlayerSongInfoBar(
+            song = song,
+            isLiked = isLiked,
+            qualityLabel = qualityLabel,
+            hazeState = hazeState,
+            onToggleLike = onToggleLike,
+            onOpenMore = onOpenMore,
+            onOpenQuality = onOpenQuality,
+            onNavigateArtist = onNavigateArtist,
+        )
+
         Spacer(Modifier.height(8.dp))
+
+        LiveLyricPreviewCapsule(
+            lyricsState = lyricsState,
+            positionMsFlow = positionMsFlow,
+            lyricOffsetMs = lyricOffsetMs,
+            hazeState = hazeState,
+            onClick = onOpenLyrics,
+        )
+
+        Spacer(Modifier.height(6.dp))
+    }
+}
+
+// =========================================================================
+// STYLE C: Full-Bleed Editorial Poster Stage
+// =========================================================================
+@Composable
+private fun FullBleedPosterStage(
+    song: Song,
+    isLiked: Boolean,
+    qualityLabel: String,
+    hazeState: HazeState,
+    lyricsState: LyricsUiState,
+    positionMsFlow: StateFlow<Long>,
+    lyricOffsetMs: Long,
+    onToggleLike: () -> Unit,
+    onOpenMore: () -> Unit,
+    onOpenQuality: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenCoverPreview: () -> Unit,
+    onNavigateArtist: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val lines = lyricsState.data?.lines.orEmpty()
+    val posMs by positionMsFlow.collectAsStateWithLifecycle()
+    val activeIdx = remember(lines, posMs, lyricOffsetMs) {
+        if (lines.isEmpty()) -1
+        else {
+            val eff = (posMs + 60L - lyricOffsetMs).coerceAtLeast(0L)
+            lines.indexOfLast { it.startMs <= eff }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(song.mid) {
+                detectTapGestures(
+                    onTap = { onOpenLyrics() },
+                    onLongPress = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onOpenCoverPreview()
+                    },
+                )
+            },
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        Spacer(Modifier.weight(1f))
+
+        // Floating Editorial 2-Line Live Lyrics over the full-bleed artwork
+        if (lines.isNotEmpty()) {
+            val currentLine = lines.getOrNull(activeIdx.coerceAtLeast(0))
+            val nextLine = lines.getOrNull(activeIdx + 1)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 10.dp),
+            ) {
+                AnimatedContent(
+                    targetState = currentLine?.text.orEmpty(),
+                    transitionSpec = {
+                        (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 3 }) togetherWith
+                            (fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it / 3 })
+                    },
+                    label = "posterLyric1",
+                ) { text ->
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.ExtraBold),
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (nextLine != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = nextLine.text,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = Color.White.copy(alpha = 0.62f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        PlayerSongInfoBar(
+            song = song,
+            isLiked = isLiked,
+            qualityLabel = qualityLabel,
+            hazeState = hazeState,
+            onToggleLike = onToggleLike,
+            onOpenMore = onOpenMore,
+            onOpenQuality = onOpenQuality,
+            onNavigateArtist = onNavigateArtist,
+        )
+
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+// =========================================================================
+// STYLE D: Split Cover + Live 120fps Synced Lyrics Stage
+// =========================================================================
+@Composable
+private fun SplitLyricStage(
+    song: Song,
+    isPlaying: Boolean,
+    playbackSpeed: Float,
+    isLiked: Boolean,
+    qualityLabel: String,
+    hazeState: HazeState,
+    lyricsState: LyricsUiState,
+    positionMsFlow: StateFlow<Long>,
+    lyricOffsetMs: Long,
+    showTranslation: Boolean,
+    showRomanization: Boolean,
+    motionQuality: MotionQuality,
+    lyricFontScale: LyricFontScale,
+    onSeekTo: (Long) -> Unit,
+    onToggleLike: () -> Unit,
+    onOpenMore: () -> Unit,
+    onOpenQuality: () -> Unit,
+    onExpandFullLyrics: () -> Unit,
+    onOpenCoverPreview: () -> Unit,
+    onNavigateArtist: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Sleek Transparent Liquid Glass Cover Banner
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(24.dp),
+            hazeState = hazeState,
+            darkGlass = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OnduneArtwork(
+                    url = song.coverUrl,
+                    contentDescription = song.title,
+                    shape = RoundedCornerShape(16.dp),
+                    borderWidth = 0.8.dp,
+                    borderColor = Color.White.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .size(66.dp)
+                        .applePressable(pressedScale = 0.94f, onClick = onOpenCoverPreview),
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = song.title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = song.artistLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.76f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .applePressable(onClick = onNavigateArtist),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .applePressable(onClick = onOpenQuality)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(qualityLabel, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                        }
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                LiquidGlassCircleButton(onClick = onToggleLike, size = 36.dp, hazeState = hazeState, darkGlass = true) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = "喜欢",
+                        tint = if (isLiked) Color(0xFFFF4D6D) else Color.White,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                LiquidGlassCircleButton(onClick = onOpenMore, size = 36.dp, hazeState = hazeState, darkGlass = true) {
+                    Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(19.dp))
+                }
+            }
+        }
+
+        // Golden Middle Stage: Live 120fps Centered Synced Word-by-Word Lyrics!
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            AppleLyricsView(
+                lyricsState = lyricsState,
+                positionMsFlow = positionMsFlow,
+                isPlaying = isPlaying,
+                playbackSpeed = playbackSpeed,
+                lyricOffsetMs = lyricOffsetMs,
+                showTranslation = showTranslation,
+                showRomanization = showRomanization,
+                motionQuality = motionQuality,
+                lyricAlign = LyricAlignMode.CENTER,
+                lyricFontScale = lyricFontScale,
+                compactEmbedded = true,
+                onSeekTo = onSeekTo,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Small floating "全屏歌词" glass badge at bottom-right
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(14.dp),
+                hazeState = hazeState,
+                darkGlass = true,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 6.dp)
+                    .applePressable(pressedScale = 0.92f, onClick = onExpandFullLyrics),
+            ) {
+                Text(
+                    text = "全屏词",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.88f),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Shared Song Info Row, Live Lyric Pill & Unified Crystal Liquid Glass Island
+// =========================================================================
+@Composable
+private fun PlayerSongInfoBar(
+    song: Song,
+    isLiked: Boolean,
+    qualityLabel: String,
+    hazeState: HazeState,
+    onToggleLike: () -> Unit,
+    onOpenMore: () -> Unit,
+    onOpenQuality: () -> Unit,
+    onNavigateArtist: () -> Unit,
+) {
+    val heartScale by animateFloatAsState(
+        targetValue = if (isLiked) 1.18f else 1.0f,
+        animationSpec = OnduneSprings.Bouncy,
+        label = "heartBounce",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 23.sp, fontWeight = FontWeight.ExtraBold),
+                color = Color.White,
+                maxLines = 1,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = song.artistLine,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    color = Color.White.copy(alpha = 0.76f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .applePressable(pressedScale = 0.98f, onClick = onNavigateArtist),
+                )
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(8.dp),
+                    hazeState = hazeState,
+                    darkGlass = true,
+                    borderWidth = 0.7.dp,
+                    modifier = Modifier.applePressable(pressedScale = 0.90f, onClick = onOpenQuality),
+                ) {
+                    Text(
+                        text = qualityLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                        color = Color.White.copy(alpha = 0.94f),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        LiquidGlassCircleButton(onClick = onToggleLike, size = 40.dp, hazeState = hazeState, darkGlass = true) {
+            Icon(
+                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                contentDescription = if (isLiked) "取消喜欢" else "喜欢",
+                tint = if (isLiked) Color(0xFFFF4D6D) else Color.White,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer {
+                        scaleX = heartScale
+                        scaleY = heartScale
+                    },
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        LiquidGlassCircleButton(onClick = onOpenMore, size = 40.dp, hazeState = hazeState, darkGlass = true) {
+            Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun CrystalControlIsland(
+    playback: PlaybackState,
+    positionMsFlow: StateFlow<Long>,
+    activeMode: FullPlayerPageMode,
+    hazeState: HazeState,
+    onSeekTo: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onToggleLyrics: () -> Unit,
+    onOpenAudioFx: () -> Unit,
+    onOpenComments: () -> Unit,
+    onToggleQueue: () -> Unit,
+) {
+    val positionMs by positionMsFlow.collectAsStateWithLifecycle()
+    var scrubPreviewFraction by remember { mutableStateOf<Float?>(null) }
+
+    val safeDuration = playback.durationMs.coerceAtLeast(1L)
+    val liveFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val displayFraction = scrubPreviewFraction ?: liveFraction
+    val displayPosMs = (displayFraction * safeDuration).toLong()
+    val remainMs = (safeDuration - displayPosMs).coerceAtLeast(0L)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AnimatedVisibility(
+            visible = scrubPreviewFraction != null,
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.85f),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.85f),
+        ) {
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(14.dp),
+                hazeState = hazeState,
+                darkGlass = true,
+                modifier = Modifier.padding(bottom = 6.dp),
+            ) {
+                Text(
+                    text = "${formatDurationMs(displayPosMs)} / ${formatDurationMs(safeDuration)}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        // Unified Transparent iOS 26 Liquid Glass Floating Control Island
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(30.dp),
+            hazeState = hazeState,
+            darkGlass = true,
+            blurRadius = 28.dp,
+            borderWidth = 1.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+            ) {
+                OnduneWaveformSlider(
+                    value = liveFraction,
+                    isPlaying = playback.isPlaying,
+                    isBuffering = playback.isBuffering,
+                    onSeekCommit = { frac -> onSeekTo((frac * safeDuration).toLong()) },
+                    onScrubPreview = { scrubPreviewFraction = it },
+                    activeColor = Color.White,
+                    inactiveColor = Color.White.copy(alpha = 0.24f),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = formatDurationMs(displayPosMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = if (scrubPreviewFraction != null) 0.96f else 0.66f),
+                    )
+                    Text(
+                        text = "-${formatDurationMs(remainMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = if (scrubPreviewFraction != null) 0.96f else 0.66f),
+                    )
+                }
+
+                playback.error?.let { err ->
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x55FF375F))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = err.kind.toFriendlyMessage(err.detail),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                // 5-Button Transport Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .applePressable(pressedScale = 0.84f, onClick = onToggleShuffle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shuffle,
+                            contentDescription = "随机播放",
+                            tint = if (playback.shuffle) Color.White else Color.White.copy(alpha = 0.46f),
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .applePressable(pressedScale = 0.80f, onClick = onSkipPrevious),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一首", tint = Color.White, modifier = Modifier.size(36.dp))
+                    }
+
+                    // Crystal Play/Pause Orb
+                    LiquidGlassSurface(
+                        shape = CircleShape,
+                        hazeState = hazeState,
+                        darkGlass = true,
+                        borderWidth = 1.2.dp,
+                        modifier = Modifier
+                            .size(64.dp)
+                            .applePressable(pressedScale = 0.86f, onClick = onTogglePlayPause),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (playback.isBuffering) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.6.dp,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        } else {
+                            AnimatedContent(
+                                targetState = playback.isPlaying,
+                                transitionSpec = {
+                                    (fadeIn(tween(140)) + scaleIn(initialScale = 0.7f)) togetherWith
+                                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.7f))
+                                },
+                                label = "playOrbIcon",
+                            ) { playing ->
+                                Icon(
+                                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (playing) "暂停" else "播放",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(36.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .applePressable(pressedScale = 0.80f, onClick = onSkipNext),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(36.dp))
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .applePressable(pressedScale = 0.84f, onClick = onCycleRepeat),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (playback.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                            contentDescription = "循环模式",
+                            tint = if (playback.repeatMode == RepeatMode.OFF) Color.White.copy(alpha = 0.46f) else Color.White,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                // Subtle bottom action bar integrated cleanly into the glass island
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DockIconButton(
+                        icon = Icons.Rounded.FormatQuote,
+                        contentDescription = "歌词",
+                        active = activeMode == FullPlayerPageMode.LYRICS,
+                        onClick = onToggleLyrics,
+                    )
+                    DockIconButton(
+                        icon = if (playback.sleepRemainingMs != null) Icons.Rounded.Timer else Icons.Rounded.GraphicEq,
+                        contentDescription = "音效与定时",
+                        active = playback.sleepRemainingMs != null || playback.speed != 1f,
+                        onClick = onOpenAudioFx,
+                    )
+                    DockIconButton(
+                        icon = Icons.AutoMirrored.Rounded.Chat,
+                        contentDescription = "评论",
+                        active = false,
+                        onClick = onOpenComments,
+                    )
+                    DockIconButton(
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                        contentDescription = "待播队列",
+                        active = activeMode == FullPlayerPageMode.QUEUE,
+                        onClick = onToggleQueue,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1027,14 +1650,14 @@ private fun LiveLyricPreviewCapsule(
     }
 
     LiquidGlassSurface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         hazeState = hazeState,
         darkGlass = true,
         borderWidth = 0.7.dp,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp)
-            .height(36.dp)
+            .height(34.dp)
             .applePressable(pressedScale = 0.98f, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1048,8 +1671,8 @@ private fun LiveLyricPreviewCapsule(
         ) { text ->
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                color = Color.White.copy(alpha = 0.88f),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = Color.White.copy(alpha = 0.90f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -1073,7 +1696,7 @@ private fun MusicOneLyricsHeader(
         label = "lyricHeaderHeart",
     )
     LiquidGlassSurface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         hazeState = hazeState,
         darkGlass = true,
         borderWidth = 0.8.dp,
@@ -1092,7 +1715,7 @@ private fun MusicOneLyricsHeader(
                 contentDescription = song.title,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(46.dp)
                     .applePressable(pressedScale = 0.92f, onClick = onCoverClick),
             )
             Spacer(Modifier.width(12.dp))
@@ -1103,7 +1726,7 @@ private fun MusicOneLyricsHeader(
             ) {
                 Text(
                     text = song.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 15.5.sp),
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1111,7 +1734,7 @@ private fun MusicOneLyricsHeader(
                 Spacer(Modifier.height(1.dp))
                 Text(
                     text = song.artistLine,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                     color = Color.White.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1316,7 +1939,7 @@ private fun PlayerModePillSwitcher(
     onSelectMode: (FullPlayerPageMode) -> Unit,
 ) {
     val entries = listOf(
-        FullPlayerPageMode.ARTWORK to "封面",
+        FullPlayerPageMode.ARTWORK to "播放",
         FullPlayerPageMode.LYRICS to "歌词",
         FullPlayerPageMode.QUEUE to "队列",
     )
@@ -1360,7 +1983,7 @@ private fun PlayerModePillSwitcher(
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                             ),
-                            color = if (active) Color.White else Color.White.copy(alpha = 0.70f),
+                            color = if (active) Color.White else Color.White.copy(alpha = 0.72f),
                         )
                     }
                 }
@@ -1433,8 +2056,8 @@ private fun DockIconButton(
 ) {
     Box(
         modifier = Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .size(40.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(if (active) Color.White.copy(alpha = 0.24f) else Color.Transparent)
             .applePressable(pressedScale = 0.86f, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -1442,8 +2065,8 @@ private fun DockIconButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (active) Color.White else Color.White.copy(alpha = 0.74f),
-            modifier = Modifier.size(23.dp),
+            tint = if (active) Color.White else Color.White.copy(alpha = 0.76f),
+            modifier = Modifier.size(21.dp),
         )
     }
 }

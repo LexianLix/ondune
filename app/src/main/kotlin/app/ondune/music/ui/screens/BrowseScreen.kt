@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ondune.music.core.model.Song
 import app.ondune.music.ui.graphics.EditorialSectionHeader
+import app.ondune.music.ui.graphics.LiquidGlassCircleButton
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.graphics.ShimmerBox
 import app.ondune.music.ui.graphics.SongListRow
@@ -62,9 +63,7 @@ fun BrowseScreen(
     val palette = OnduneColors.current
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.background),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
@@ -76,14 +75,7 @@ fun BrowseScreen(
                     .padding(start = 16.dp, end = 20.dp, top = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(palette.surfaceElevated)
-                        .applePressable(pressedScale = 0.88f, onClick = onBack),
-                    contentAlignment = Alignment.Center,
-                ) {
+                LiquidGlassCircleButton(onClick = onBack, size = 40.dp) {
                     androidx.compose.material3.Icon(
                         imageVector = androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",

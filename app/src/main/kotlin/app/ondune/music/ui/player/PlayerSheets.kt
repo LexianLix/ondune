@@ -529,6 +529,15 @@ fun CommentsSheet(
     val palette = OnduneColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+    var commentTab by remember { mutableStateOf(0) } // 0 = 热门, 1 = 最新
+
+    val displayedComments = remember(state.items, commentTab) {
+        if (commentTab == 0) {
+            state.items.sortedByDescending { it.likeCount }
+        } else {
+            state.items.sortedByDescending { it.publishedAtMs }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -540,7 +549,7 @@ fun CommentsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 360.dp, max = 640.dp)
+                .heightIn(min = 380.dp, max = 660.dp)
                 .navigationBarsPadding(),
         ) {
             Row(
@@ -582,6 +591,30 @@ fun CommentsSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surfaceElevated)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    listOf(0 to "热评", 1 to "最新").forEach { (idx, label) ->
+                        val active = commentTab == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (active) palette.primaryButtonBg else Color.Transparent)
+                                .applePressable(pressedScale = 0.92f) { commentTab = idx }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (active) palette.primaryButtonFg else palette.textSecondary,
+                            )
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = palette.divider, thickness = 0.5.dp)
@@ -607,7 +640,7 @@ fun CommentsSheet(
                         }
                     }
                 }
-                state.items.isEmpty() -> {
+                displayedComments.isEmpty() -> {
                     Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("这首歌暂时还没有评论", color = palette.textSecondary)
@@ -623,7 +656,7 @@ fun CommentsSheet(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(state.items, key = { it.id }) { comment ->
+                        items(displayedComments, key = { it.id }) { comment ->
                             val cardShape = RoundedCornerShape(18.dp)
                             Row(
                                 modifier = Modifier

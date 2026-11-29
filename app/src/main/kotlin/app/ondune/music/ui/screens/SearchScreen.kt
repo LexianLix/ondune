@@ -29,7 +29,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
+import app.ondune.music.ui.graphics.LiquidGlassCircleButton
+import app.ondune.music.ui.graphics.LiquidGlassSurface
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,10 +67,14 @@ import app.ondune.music.ui.theme.artistLine
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel,
+    searchHistory: List<String>,
     currentSongMid: String?,
     isPlaying: Boolean,
     bottomPadding: Dp,
     onBack: () -> Unit,
+    onRecordSearch: (String) -> Unit,
+    onRemoveSearchHistory: (String) -> Unit,
+    onClearSearchHistory: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onSongMore: (Song) -> Unit,
     onOpenCollection: (CollectionKind, String, String, String, String?, Boolean, Boolean) -> Unit,
@@ -76,24 +84,24 @@ fun SearchScreen(
     val palette = OnduneColors.current
     val keyboard = LocalSoftwareKeyboardController.current
 
+    fun triggerSearch(q: String = state.query, type: SearchType = state.activeType) {
+        val clean = q.trim()
+        if (clean.isNotEmpty()) {
+            onRecordSearch(clean)
+            viewModel.submitSearch(clean, type)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
             .statusBarsPadding(),
     ) {
         Column(modifier = Modifier.padding(start = 16.dp, end = 20.dp, top = 12.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(palette.surfaceElevated)
-                        .applePressable(pressedScale = 0.88f, onClick = onBack),
-                    contentAlignment = Alignment.Center,
-                ) {
+                LiquidGlassCircleButton(onClick = onBack, size = 40.dp) {
                     Icon(
-                        imageVector = androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",
                         tint = palette.textPrimary,
                         modifier = Modifier.size(20.dp),
@@ -108,58 +116,62 @@ fun SearchScreen(
             }
             Spacer(Modifier.height(14.dp))
 
-            // Apple Music Rounded Pill Search Field
-            Row(
+            // Transparent Liquid Glass Rounded Search Pill
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(palette.surfaceElevated)
-                    .border(0.6.dp, palette.glassBorder, RoundedCornerShape(15.dp))
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .height(48.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = palette.textSecondary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (state.query.isEmpty()) {
-                        Text(
-                            text = "艺人、歌曲、专辑、歌单或歌词",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (state.query.isEmpty()) {
+                            Text(
+                                text = "艺人、歌曲、专辑、歌单或歌词",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = state.query,
+                            onValueChange = viewModel::onQueryChanged,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.textPrimary),
+                            cursorBrush = SolidColor(palette.accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                keyboard?.hide()
+                                triggerSearch()
+                            }),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    BasicTextField(
-                        value = state.query,
-                        onValueChange = viewModel::onQueryChanged,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.textPrimary),
-                        cursorBrush = SolidColor(palette.accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = {
-                            keyboard?.hide()
-                            viewModel.submitSearch()
-                        }),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (state.query.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(palette.textTertiary.copy(alpha = 0.25f))
-                            .applePressable { viewModel.clearQuery() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "清空", tint = palette.textPrimary, modifier = Modifier.size(14.dp))
+                    if (state.query.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(palette.textTertiary.copy(alpha = 0.25f))
+                                .applePressable { viewModel.clearQuery() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清空", tint = palette.textPrimary, modifier = Modifier.size(14.dp))
+                        }
                     }
                 }
             }
@@ -207,7 +219,7 @@ fun SearchScreen(
                                 .fillMaxWidth()
                                 .applePressable(pressedScale = 0.985f) {
                                     keyboard?.hide()
-                                    viewModel.submitSearch(suggestion.text, suggestion.type ?: state.activeType)
+                                    triggerSearch(suggestion.text, suggestion.type ?: state.activeType)
                                 }
                                 .padding(horizontal = 20.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -225,11 +237,74 @@ fun SearchScreen(
                     }
                 }
 
-                // Hot Keywords (Empty State)
+                // Search History + Hot Keywords (Empty State)
                 state.submittedQuery.isBlank() -> {
-                    if (state.hotKeywords.isNotEmpty()) {
-                        item {
+                    if (searchHistory.isNotEmpty()) {
+                        item("search_history") {
                             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(Icons.Rounded.History, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            text = "最近搜索",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = palette.textPrimary,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .applePressable(onClick = onClearSearchHistory)
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "清空", tint = palette.textTertiary, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("清空", style = MaterialTheme.typography.labelMedium, color = palette.textTertiary)
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    searchHistory.forEach { term ->
+                                        LiquidGlassSurface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.applePressable(pressedScale = 0.94f) {
+                                                keyboard?.hide()
+                                                triggerSearch(term, SearchType.SONG)
+                                            },
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(start = 13.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(text = term, style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "删除",
+                                                    tint = palette.textTertiary,
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .applePressable { onRemoveSearchHistory(term) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (state.hotKeywords.isNotEmpty()) {
+                        item("hot_keywords") {
+                            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
                                 Text(
                                     text = "热门搜索",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -241,21 +316,18 @@ fun SearchScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     state.hotKeywords.forEach { hot ->
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(palette.surface)
-                                                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
-                                                .applePressable(pressedScale = 0.94f) {
-                                                    keyboard?.hide()
-                                                    viewModel.submitSearch(hot.text, hot.type ?: SearchType.SONG)
-                                                }
-                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        LiquidGlassSurface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.applePressable(pressedScale = 0.94f) {
+                                                keyboard?.hide()
+                                                triggerSearch(hot.text, hot.type ?: SearchType.SONG)
+                                            },
                                         ) {
                                             Text(
                                                 text = hot.text,
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = palette.textPrimary,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                             )
                                         }
                                     }

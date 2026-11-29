@@ -21,14 +21,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.SolidColor
+import app.ondune.music.ui.graphics.LiquidGlassCircleButton
+import app.ondune.music.ui.graphics.LiquidGlassSurface
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -104,8 +115,24 @@ fun CollectionDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val palette = OnduneColors.current
     val context = LocalContext.current
+    var filterQuery by remember { mutableStateOf("") }
+    var sortMode by remember { mutableIntStateOf(0) } // 0=默认, 1=歌名, 2=歌手
+    val sortLabels = listOf("默认", "按歌名", "按歌手")
 
-    Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
+    val displayedSongs = remember(state.songs, filterQuery, sortMode) {
+        val q = filterQuery.trim().lowercase()
+        val filtered = if (q.isEmpty()) state.songs else state.songs.filter { s ->
+            s.title.lowercase().contains(q) || s.artists.any { it.name.lowercase().contains(q) } ||
+                (s.album?.title?.lowercase()?.contains(q) == true)
+        }
+        when (sortMode) {
+            1 -> filtered.sortedBy { it.title.lowercase() }
+            2 -> filtered.sortedBy { it.artists.firstOrNull()?.name?.lowercase().orEmpty() }
+            else -> filtered
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomPadding),
@@ -140,9 +167,9 @@ fun CollectionDetailScreen(
                                 .background(
                                     Brush.verticalGradient(
                                         0.0f to Color.Black.copy(alpha = 0.24f),
-                                        0.45f to Color.Transparent,
-                                        0.78f to palette.background.copy(alpha = 0.84f),
-                                        1.0f to palette.background,
+                                        0.48f to Color.Transparent,
+                                        0.85f to palette.background.copy(alpha = 0.72f),
+                                        1.0f to Color.Transparent,
                                     )
                                 )
                         )
@@ -173,18 +200,12 @@ fun CollectionDetailScreen(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.surfaceElevated)
-                                    .applePressable(pressedScale = 0.88f, enabled = state.songs.isNotEmpty()) {
-                                        onPlayOrExpand(state.songs, 0, true)
-                                    },
-                                contentAlignment = Alignment.Center,
+                            LiquidGlassCircleButton(
+                                onClick = { if (displayedSongs.isNotEmpty()) onPlayOrExpand(displayedSongs, 0, true) },
+                                size = 48.dp,
                             ) {
                                 Icon(Icons.Rounded.Shuffle, contentDescription = "随机播放", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
                             }
@@ -195,8 +216,8 @@ fun CollectionDetailScreen(
                                     .height(50.dp)
                                     .clip(RoundedCornerShape(25.dp))
                                     .background(palette.primaryButtonBg)
-                                    .applePressable(pressedScale = 0.96f, enabled = state.songs.isNotEmpty()) {
-                                        onPlayOrExpand(state.songs, 0, false)
+                                    .applePressable(pressedScale = 0.96f, enabled = displayedSongs.isNotEmpty()) {
+                                        onPlayOrExpand(displayedSongs, 0, false)
                                     },
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
@@ -204,26 +225,22 @@ fun CollectionDetailScreen(
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = palette.primaryButtonFg, modifier = Modifier.size(24.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "播放",
+                                    text = "播放全部",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     color = palette.primaryButtonFg,
                                 )
                             }
 
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.surfaceElevated)
-                                    .applePressable(pressedScale = 0.88f, onClick = onOpenDownloads),
-                                contentAlignment = Alignment.Center,
+                            LiquidGlassCircleButton(
+                                onClick = onOpenDownloads,
+                                size = 48.dp,
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = "缓存管理", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
                             }
                         }
 
                         if (state.subtitle.isNotBlank()) {
-                            Spacer(Modifier.height(14.dp))
+                            Spacer(Modifier.height(12.dp))
                             Text(
                                 text = state.subtitle,
                                 style = MaterialTheme.typography.bodySmall,
@@ -234,7 +251,74 @@ fun CollectionDetailScreen(
                             )
                         }
 
-                        Spacer(Modifier.height(16.dp))
+                        // Liquid Glass In-Playlist Search & Sort Bar
+                        if (state.songs.size > 3) {
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                LiquidGlassSurface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                            if (filterQuery.isEmpty()) {
+                                                Text("在列表内搜索歌曲或歌手…", style = MaterialTheme.typography.bodySmall, color = palette.textTertiary, maxLines = 1)
+                                            }
+                                            BasicTextField(
+                                                value = filterQuery,
+                                                onValueChange = { filterQuery = it },
+                                                singleLine = true,
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+                                                cursorBrush = SolidColor(palette.accent),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                        if (filterQuery.isNotEmpty()) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "清空",
+                                                tint = palette.textSecondary,
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .applePressable { filterQuery = "" },
+                                            )
+                                        }
+                                    }
+                                }
+                                LiquidGlassSurface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .applePressable(pressedScale = 0.92f) { sortMode = (sortMode + 1) % sortLabels.size },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "排序", tint = palette.accent, modifier = Modifier.size(16.dp))
+                                        Text(sortLabels[sortMode], style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
                         HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
                         Spacer(Modifier.height(6.dp))
                     }
@@ -256,22 +340,22 @@ fun CollectionDetailScreen(
                         }
                     }
                 }
-                state.songs.isEmpty() -> {
+                displayedSongs.isEmpty() -> {
                     item {
                         Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                            Text("列表暂无歌曲", color = palette.textSecondary)
+                            Text(if (filterQuery.isNotBlank()) "未找到匹配「$filterQuery」的歌曲" else "列表暂无歌曲", color = palette.textSecondary)
                         }
                     }
                 }
                 else -> {
-                    itemsIndexed(state.songs, key = { idx, s -> "${s.mid}_$idx" }) { idx, song ->
+                    itemsIndexed(displayedSongs, key = { idx, s -> "${s.mid}_$idx" }) { idx, song ->
                         SongListRow(
                             song = song,
                             isCurrent = song.mid == currentSongMid,
                             isPlaying = isPlaying,
                             trackNumber = if (kind == CollectionKind.ALBUM || kind == CollectionKind.CHART) idx + 1 else null,
                             showCover = kind != CollectionKind.ALBUM,
-                            onClick = { onPlayOrExpand(state.songs, idx, false) },
+                            onClick = { onPlayOrExpand(displayedSongs, idx, false) },
                             onMoreClick = {
                                 val removeCallback: (() -> Unit)? = if (kind == CollectionKind.PLAYLIST && state.isOwned) {
                                     { viewModel.removeSongFromOwnedPlaylist(song, onMessage) }
