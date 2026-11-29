@@ -36,10 +36,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.ui.graphics.vector.ImageVector
+import app.ondune.music.ui.graphics.LiquidGlassCircleButton
+import app.ondune.music.ui.graphics.LiquidGlassSurface
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -114,17 +122,16 @@ fun AccountScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = palette.textPrimary)
+                LiquidGlassCircleButton(onClick = onBack, size = 40.dp) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
                 }
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(12.dp))
                 Column {
                     Text("账号与授权", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
                     Text("凭据仅使用 Android Keystore 本地加密保存", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
@@ -513,74 +520,139 @@ fun SettingsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        // Liquid Glass Header Bar
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = palette.textPrimary)
-                }
-                Spacer(Modifier.width(4.dp))
-                Text("设置", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
-            }
-        }
-
-        // Account Banner
-        item {
-            val signedIn = authState as? AuthState.SignedIn
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(palette.surface)
-                    .border(0.6.dp, palette.glassBorder, RoundedCornerShape(20.dp))
-                    .applePressable(pressedScale = 0.98f, onClick = onOpenAccount)
-                    .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(palette.accentSoft),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (signedIn != null && !signedIn.user.avatarUrl.isNullOrBlank()) {
-                        OnduneArtwork(
-                            url = signedIn.user.avatarUrl,
-                            contentDescription = signedIn.user.name,
-                            shape = CircleShape,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.accent)
-                    }
+                LiquidGlassCircleButton(onClick = onBack, size = 40.dp) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = signedIn?.user?.name ?: "登录 QQ 音乐账号",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = palette.textPrimary,
-                    )
-                    Text(
-                        text = if (signedIn != null) "已连接 · 点击管理或刷新凭据" else "支持手机号验证码、QQ/微信扫码与 Cookie",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                    )
+                Column {
+                    Text("设置", style = MaterialTheme.typography.headlineLarge, color = palette.textPrimary)
+                    Text("外观、音质与液态玻璃体验", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                 }
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary)
             }
         }
 
+        // Section 1: Liquid Glass Account Hero Banner
         item {
-            SettingsSectionCard(
-                title = "数据源模式",
-                subtitle = if (useMockData) "当前正在使用内置演示曲库（含 30 首曲目与逐字歌词）" else "当前已连接真实 QQ 音乐接口",
+            val signedIn = authState as? AuthState.SignedIn
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(26.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .applePressable(pressedScale = 0.98f, onClick = onOpenAccount),
             ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(palette.accentSoft)
+                            .border(1.2.dp, palette.accent.copy(alpha = 0.45f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (signedIn != null && !signedIn.user.avatarUrl.isNullOrBlank()) {
+                            OnduneArtwork(
+                                url = signedIn.user.avatarUrl,
+                                contentDescription = signedIn.user.name,
+                                shape = CircleShape,
+                                borderWidth = 0.dp,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.accent, modifier = Modifier.size(26.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = signedIn?.user?.name ?: "登录 QQ 音乐账号",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = palette.textPrimary,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = if (signedIn != null) "已连接 · 点击管理或同步资料" else "支持手机号验证码、QQ/微信扫码与 Cookie",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary)
+                }
+            }
+        }
+
+        // Section 2: Audio & Playback Group
+        item {
+            SettingsGroupContainer(header = "播放与音质") {
+                SettingsRowHeader(
+                    icon = Icons.Rounded.HighQuality,
+                    iconBg = Color(0xFF38BDF8),
+                    title = "默认偏好音质",
+                    subtitle = "当前：${userSettings.preferredQuality.shortLabel}（遵循账号真实权益）",
+                )
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AudioQuality.entries.forEach { q ->
+                        SettingsSegmentChip(
+                            label = q.shortLabel,
+                            selected = userSettings.preferredQuality == q,
+                            onClick = { onSetPreferredQuality(q) },
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SettingsRowHeader(
+                        icon = Icons.Rounded.Restore,
+                        iconBg = Color(0xFF34D399),
+                        title = "记住播放进度",
+                        subtitle = "重新打开时从上次停留处续播",
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Switch(
+                        checked = userSettings.rememberPlayback,
+                        onCheckedChange = onSetRememberPlayback,
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(14.dp))
+
+                SettingsRowHeader(
+                    icon = Icons.Rounded.CloudQueue,
+                    iconBg = Color(0xFFA78BFA),
+                    title = "曲库数据源",
+                    subtitle = if (useMockData) "内置演示曲库（含 30 首模拟曲目）" else "已连接真实 QQ 音乐接口",
+                )
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf(
                         MockDataMode.AUTO to "自动",
@@ -598,44 +670,16 @@ fun SettingsScreen(
             }
         }
 
+        // Section 3: Appearance & Liquid Glass Motion
         item {
-            SettingsSectionCard(title = "播放与音质") {
-                Text("默认偏好音质", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
-                Spacer(Modifier.height(8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AudioQuality.entries.forEach { q ->
-                        SettingsSegmentChip(
-                            label = q.shortLabel,
-                            selected = userSettings.preferredQuality == q,
-                            onClick = { onSetPreferredQuality(q) },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = palette.divider, thickness = 0.5.dp)
+            SettingsGroupContainer(header = "外观与液态玻璃") {
+                SettingsRowHeader(
+                    icon = Icons.Rounded.Palette,
+                    iconBg = Color(0xFFFB7185),
+                    title = "界面主题",
+                    subtitle = "切换浅色、深色或跟随系统",
+                )
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("记住播放进度", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                        Text("重新打开时从上次停留处续播", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                    }
-                    Switch(
-                        checked = userSettings.rememberPlayback,
-                        onCheckedChange = onSetRememberPlayback,
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-                    )
-                }
-            }
-        }
-
-        item {
-            SettingsSectionCard(title = "外观与动效") {
-                Text("界面主题", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
-                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     AppThemeMode.entries.forEach { mode ->
                         SettingsSegmentChip(
@@ -646,9 +690,18 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
                 Spacer(Modifier.height(14.dp))
-                Text("流光动效等级", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
-                Spacer(Modifier.height(8.dp))
+
+                SettingsRowHeader(
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconBg = Color(0xFFF59E0B),
+                    title = "流光动效与模糊等级",
+                    subtitle = uiPrefs.motionQuality.subtitle,
+                )
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     MotionQuality.entries.forEach { mq ->
                         SettingsSegmentChip(
@@ -659,16 +712,18 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(uiPrefs.motionQuality.subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textTertiary)
             }
         }
 
+        // Section 4: Custom Desktop Icons
         item {
-            SettingsSectionCard(
-                title = "自定义桌面图标",
-                subtitle = "三款 Ondune 专属高定图标自由切换",
-            ) {
+            SettingsGroupContainer(header = "高定桌面图标") {
+                Text(
+                    text = "三款 Ondune 专属图标自由切换，返回桌面即生效",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                )
+                Spacer(Modifier.height(12.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AppIconStyle.entries.forEach { style ->
                         val selected = uiPrefs.iconStyle == style
@@ -680,12 +735,12 @@ fun SettingsScreen(
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (selected) palette.accentSoft else palette.surfaceElevated)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(if (selected) palette.accentSoft else palette.surfaceElevated.copy(alpha = 0.55f))
                                 .border(
-                                    width = if (selected) 1.5.dp else 0.5.dp,
+                                    width = if (selected) 1.5.dp else 0.6.dp,
                                     color = if (selected) palette.accent else palette.glassBorder,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(18.dp),
                                 )
                                 .applePressable(pressedScale = 0.94f) { onSetIconStyle(style) }
                                 .padding(10.dp),
@@ -724,45 +779,99 @@ fun SettingsScreen(
             }
         }
 
+        // Section 5: About Ondune Card
         item {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
             ) {
-                Text("Ondune · 音潋", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textSecondary)
-                Spacer(Modifier.height(2.dp))
-                Text("纯原生 Kotlin + Jetpack Compose + Media3", style = MaterialTheme.typography.labelSmall, color = palette.textTertiary)
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "Ondune · 音潋  v0.3.0-alpha.1",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = palette.textPrimary,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "纯原生 Kotlin · Jetpack Compose · Liquid Glass · Media3",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SettingsSectionCard(
-    title: String,
-    subtitle: String? = null,
+private fun SettingsGroupContainer(
+    header: String,
     content: @Composable () -> Unit,
 ) {
     val palette = OnduneColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(palette.surface)
-            .border(0.6.dp, palette.glassBorder, RoundedCornerShape(20.dp))
-            .padding(16.dp),
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = palette.textPrimary,
+            text = header,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = palette.textSecondary,
+            modifier = Modifier.padding(start = 6.dp),
         )
-        if (!subtitle.isNullOrBlank()) {
-            Spacer(Modifier.height(3.dp))
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+            ) {
+                content()
+            }
         }
-        Spacer(Modifier.height(12.dp))
-        content()
+    }
+}
+
+@Composable
+private fun SettingsRowHeader(
+    icon: ImageVector,
+    iconBg: Color,
+    title: String,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    val palette = OnduneColors.current
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(iconBg.copy(alpha = if (palette.isDark) 0.24f else 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = iconBg, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.textPrimary,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                )
+            }
+        }
     }
 }
 
@@ -776,8 +885,13 @@ private fun SettingsSegmentChip(
     val palette = OnduneColors.current
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) palette.primaryButtonBg else palette.surfaceElevated)
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (selected) palette.primaryButtonBg else palette.surfaceElevated.copy(alpha = 0.65f))
+            .border(
+                width = 0.6.dp,
+                color = if (selected) Color.Transparent else palette.glassBorder,
+                shape = RoundedCornerShape(13.dp),
+            )
             .applePressable(pressedScale = 0.94f, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,

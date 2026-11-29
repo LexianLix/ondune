@@ -6,8 +6,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -41,8 +39,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,8 +53,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,6 +68,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.ondune.music.core.model.Song
+import app.ondune.music.ui.graphics.AppAmbientMeshBackdrop
+import app.ondune.music.ui.graphics.LiquidGlassSurface
+import app.ondune.music.ui.graphics.LocalAppHazeState
 import app.ondune.music.ui.graphics.ThemeRevealOverlay
 import app.ondune.music.ui.graphics.captureViewSnapshot
 import app.ondune.music.ui.graphics.rememberArtworkAtmosphere
@@ -136,7 +141,6 @@ fun OnduneApp(
 ) {
     val uiPrefs by appViewModel.uiPrefs.collectAsStateWithLifecycle()
     val playback by appViewModel.playbackState.collectAsStateWithLifecycle()
-    val positionMs by appViewModel.positionMs.collectAsStateWithLifecycle()
     val authState by appViewModel.authState.collectAsStateWithLifecycle()
     val useMockData by appViewModel.useMockData.collectAsStateWithLifecycle()
     val userSettings by appViewModel.userSettings.collectAsStateWithLifecycle()
@@ -180,6 +184,7 @@ fun OnduneApp(
         val hideDockForForm = currentRoute == "account" || currentRoute == "settings"
 
         val hazeState = remember { HazeState() }
+        val appBackdropHaze = remember { HazeState() }
         val atmosphere by rememberArtworkAtmosphere(playback.song?.coverUrl)
 
         val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -225,21 +230,17 @@ fun OnduneApp(
 
         val effectivePlayerOpen = if (fullPlayerOpen && currentSong != null) (1f - playerDragFraction).coerceIn(0f, 1f) else 0f
         val backdropScale by animateFloatAsState(
-            targetValue = 1f - effectivePlayerOpen * 0.075f,
+            targetValue = 1f - effectivePlayerOpen * 0.06f,
             animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
             label = "backdropScale",
         )
-        val backdropCorner by animateDpAsState(
-            targetValue = (effectivePlayerOpen * 28f).dp,
-            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
-            label = "backdropCorner",
-        )
         val backdropScrimAlpha by animateFloatAsState(
-            targetValue = effectivePlayerOpen * 0.42f,
+            targetValue = effectivePlayerOpen * 0.45f,
             animationSpec = tween(220),
             label = "backdropScrim",
         )
 
+        CompositionLocalProvider(LocalAppHazeState provides appBackdropHaze) {
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             Box(
                 modifier = Modifier
@@ -248,9 +249,15 @@ fun OnduneApp(
                         scaleX = backdropScale
                         scaleY = backdropScale
                     }
-                    .clip(RoundedCornerShape(backdropCorner))
-                    .background(palette.background)
             ) {
+            // Living pastel/obsidian ambient mesh canvas behind the entire app (Haze source for all Liquid Glass cards!)
+            AppAmbientMeshBackdrop(
+                atmosphere = atmosphere,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = appBackdropHaze),
+            )
+
             NavHost(
                 navController = navController,
                 startDestination = MainTab.HOME.route,
@@ -484,7 +491,7 @@ fun OnduneApp(
                     if (hasMiniPlayer) {
                         FloatingMiniPlayer(
                             playback = playback,
-                            positionMs = positionMs,
+                            positionMsFlow = appViewModel.positionMs,
                             atmosphere = atmosphere,
                             hazeState = hazeState,
                             onExpand = { fullPlayerOpen = true },
@@ -526,11 +533,11 @@ fun OnduneApp(
             }
             }
 
-            // Full-Screen Immersive Player Overlay
+            // Full-Screen Immersive Liquid Glass Player Overlay
             FullPlayerOverlay(
                 visible = fullPlayerOpen,
                 playback = playback,
-                positionMs = positionMs,
+                positionMsFlow = appViewModel.positionMs,
                 isLiked = currentLiked,
                 atmosphere = atmosphere,
                 motionQuality = uiPrefs.motionQuality,
@@ -549,7 +556,7 @@ fun OnduneApp(
                 onToggleLike = { currentSong?.let(appViewModel::toggleLike) },
                 onToggleShuffle = appViewModel::toggleShuffle,
                 onCycleRepeat = appViewModel::cycleRepeatMode,
-                onJumpToQueueIndex = { idx -> appViewModel.playQueue(playback.queue, idx) },
+                onJumpToQueueIndex = appViewModel::jumpToQueueIndex,
                 onMoveQueueItem = appViewModel::moveQueueItem,
                 onRemoveQueueItem = appViewModel::removeQueueItem,
                 onOpenQualitySheet = { showQualitySheet = true },
@@ -669,10 +676,10 @@ fun OnduneApp(
                 onDismiss = { commentsSong = null },
             )
         }
+        }
     }
 }
 
-@OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 private fun IdleMiniCapsule(
     hazeState: HazeState,
@@ -680,33 +687,33 @@ private fun IdleMiniCapsule(
     modifier: Modifier = Modifier,
 ) {
     val palette = OnduneColors.current
-    val shape = RoundedCornerShape(22.dp)
-    val style = if (palette.isDark) HazeMaterials.thin(palette.glassSurface) else HazeMaterials.ultraThin(palette.glassSurface)
-
-    Row(
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(24.dp),
+        hazeState = hazeState,
+        blurRadius = 28.dp,
+        borderWidth = 1.dp,
         modifier = modifier
             .height(60.dp)
-            .shadow(if (palette.isDark) 14.dp else 10.dp, shape, spotColor = Color.Black.copy(alpha = 0.16f))
-            .clip(shape)
-            .hazeEffect(state = hazeState, style = style)
-            .background(palette.glassSurface.copy(alpha = if (palette.isDark) 0.72f else 0.84f))
-            .border(0.8.dp, palette.glassBorder, shape)
-            .applePressable(pressedScale = 0.97f, onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .applePressable(pressedScale = 0.97f, onClick = onClick),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = palette.accent, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = "Ondune · 轻点搜索想听的歌",
-            style = MaterialTheme.typography.titleSmall,
-            color = palette.textSecondary,
-            maxLines = 1,
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = palette.accent, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(9.dp))
+            Text(
+                text = "轻点搜索想听的歌",
+                style = MaterialTheme.typography.titleSmall,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
-@OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 private fun SplitLiquidGlassNavCapsule(
     currentRoute: String?,
@@ -714,9 +721,7 @@ private fun SplitLiquidGlassNavCapsule(
     onSelectTab: (MainTab) -> Unit,
 ) {
     val palette = OnduneColors.current
-    val shape = RoundedCornerShape(22.dp)
-    val style = if (palette.isDark) HazeMaterials.thin(palette.glassSurface) else HazeMaterials.ultraThin(palette.glassSurface)
-    val itemWidth = 48.dp
+    val itemWidth = 50.dp
     val selectedIndex = MainTab.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
     val indicatorOffset by animateDpAsState(
         targetValue = itemWidth * selectedIndex,
@@ -724,42 +729,44 @@ private fun SplitLiquidGlassNavCapsule(
         label = "navPillSlide",
     )
 
-    Box(
-        modifier = Modifier
-            .height(60.dp)
-            .shadow(if (palette.isDark) 16.dp else 12.dp, shape, spotColor = Color.Black.copy(alpha = 0.18f))
-            .clip(shape)
-            .hazeEffect(state = hazeState, style = style)
-            .background(palette.glassSurface.copy(alpha = if (palette.isDark) 0.72f else 0.84f))
-            .border(0.8.dp, palette.glassBorder, shape)
-            .padding(5.dp),
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(24.dp),
+        hazeState = hazeState,
+        blurRadius = 28.dp,
+        borderWidth = 1.dp,
+        modifier = Modifier.height(60.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
-            modifier = Modifier
-                .offset(x = indicatorOffset)
-                .width(itemWidth)
-                .height(50.dp)
-                .clip(RoundedCornerShape(17.dp))
-                .background(palette.glassPillActive)
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            MainTab.entries.forEach { tab ->
-                val selected = tab.route == currentRoute
-                Box(
-                    modifier = Modifier
-                        .width(itemWidth)
-                        .height(50.dp)
-                        .clip(RoundedCornerShape(17.dp))
-                        .applePressable(pressedScale = 0.86f) { onSelectTab(tab) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = if (selected) palette.accent else palette.textSecondary,
-                        modifier = Modifier.size(24.dp),
-                    )
+            modifier = Modifier.padding(5.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(itemWidth)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(19.dp))
+                    .background(palette.glassPillActive)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MainTab.entries.forEach { tab ->
+                    val selected = tab.route == currentRoute
+                    Box(
+                        modifier = Modifier
+                            .width(itemWidth)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(19.dp))
+                            .applePressable(pressedScale = 0.86f) { onSelectTab(tab) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = if (selected) palette.accent else palette.textSecondary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
             }
         }

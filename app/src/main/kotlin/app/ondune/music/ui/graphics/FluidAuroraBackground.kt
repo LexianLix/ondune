@@ -33,7 +33,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.palette.graphics.Palette
 import app.ondune.music.ui.theme.MotionQuality
-import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
@@ -83,7 +83,7 @@ private suspend fun extractAtmosphere(context: Context, coverUrl: String?): Artw
     atmosphereCache[coverUrl]?.let { return it }
     return withContext(Dispatchers.Default) {
         runCatching {
-            val loader = ImageLoader(context)
+            val loader = SingletonImageLoader.get(context)
             val request = ImageRequest.Builder(context)
                 .data(coverUrl)
                 .size(160)

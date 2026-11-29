@@ -11,7 +11,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -40,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -51,9 +49,11 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ondune.music.core.model.PlaybackState
 import app.ondune.music.ui.graphics.AnimatedEqualizerBars
 import app.ondune.music.ui.graphics.ArtworkAtmosphere
+import app.ondune.music.ui.graphics.LiquidGlassSurface
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.graphics.exponentialRubberBand
 import app.ondune.music.ui.theme.OnduneColors
@@ -61,19 +61,17 @@ import app.ondune.music.ui.theme.OnduneSprings
 import app.ondune.music.ui.theme.applePressable
 import app.ondune.music.ui.theme.artistLine
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
-import dev.chrisbanes.haze.materials.HazeMaterials
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
- * MusicOne-inspired Liquid Glass MiniPlayer capsule with NeriPlayer exponential rubber-band swipe-to-skip.
+ * High-craft iOS 26 Liquid Glass MiniPlayer with exponential rubber-band swipe-to-skip
+ * and isolated progress-bar recomposition (zero parent recompositions!).
  */
-@OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 fun FloatingMiniPlayer(
     playback: PlaybackState,
-    positionMs: Long,
+    positionMsFlow: StateFlow<Long>,
     atmosphere: ArtworkAtmosphere,
     hazeState: HazeState,
     onExpand: () -> Unit,
@@ -92,40 +90,17 @@ fun FloatingMiniPlayer(
     var rawDragPx by remember { mutableFloatStateOf(0f) }
     val thresholdPx = with(density) { 64.dp.toPx() }
     val peakPx = with(density) { 44.dp.toPx() }
+    val shape = RoundedCornerShape(24.dp)
 
-    val progress = if (playback.durationMs > 0L) {
-        (positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-
-    val shape = RoundedCornerShape(22.dp)
-    val glassStyle = if (palette.isDark) {
-        HazeMaterials.thin(palette.glassSurface)
-    } else {
-        HazeMaterials.ultraThin(palette.glassSurface)
-    }
-
-    Box(
+    LiquidGlassSurface(
+        shape = shape,
+        hazeState = hazeState,
+        accentTint = atmosphere.primary,
+        blurRadius = 28.dp,
+        borderWidth = 1.dp,
         modifier = modifier
             .height(60.dp)
             .graphicsLayer { translationX = swipeOffset.value }
-            .shadow(
-                elevation = if (palette.isDark) 18.dp else 12.dp,
-                shape = shape,
-                ambientColor = atmosphere.primary.copy(alpha = 0.25f),
-                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.16f),
-            )
-            .clip(shape)
-            .hazeEffect(state = hazeState, style = glassStyle)
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        atmosphere.primary.copy(alpha = if (palette.isDark) 0.22f else 0.08f),
-                        palette.glassSurface.copy(alpha = if (palette.isDark) 0.72f else 0.84f),
-                        atmosphere.accent.copy(alpha = if (palette.isDark) 0.16f else 0.06f),
-                    )
-                )
-            )
-            .border(0.8.dp, palette.glassBorder, shape)
             .pointerInput(song.mid) {
                 detectHorizontalDragGestures(
                     onDragStart = { rawDragPx = 0f },
@@ -169,7 +144,7 @@ fun FloatingMiniPlayer(
                     onDragStart = { accumY = 0f },
                     onVerticalDrag = { _, dragAmount ->
                         accumY += dragAmount
-                        if (accumY < -48f) {
+                        if (accumY < -44f) {
                             accumY = 0f
                             onExpand()
                         }
@@ -190,17 +165,15 @@ fun FloatingMiniPlayer(
                     OnduneArtwork(
                         url = song.coverUrl,
                         contentDescription = song.title,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .shadow(4.dp, RoundedCornerShape(12.dp)),
-                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.size(44.dp),
+                        shape = RoundedCornerShape(13.dp),
                     )
                     if (playback.isPlaying) {
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.Black.copy(alpha = 0.28f)),
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Color.Black.copy(alpha = 0.30f)),
                             contentAlignment = Alignment.Center,
                         ) {
                             AnimatedEqualizerBars(isPlaying = true, color = Color.White)
@@ -256,24 +229,38 @@ fun FloatingMiniPlayer(
                     }
                 }
             }
-            // Ultra-fine luminous progress track along bottom edge
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(palette.textTertiary.copy(alpha = 0.12f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .height(2.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(palette.accent, atmosphere.accent)
-                            )
-                        )
-                )
-            }
+            MiniPlayerProgressBar(
+                positionMsFlow = positionMsFlow,
+                durationMs = playback.durationMs,
+                accentStart = palette.accent,
+                accentEnd = atmosphere.accent,
+                trackColor = palette.textTertiary.copy(alpha = 0.14f),
+            )
         }
+    }
+}
+
+@Composable
+private fun MiniPlayerProgressBar(
+    positionMsFlow: StateFlow<Long>,
+    durationMs: Long,
+    accentStart: Color,
+    accentEnd: Color,
+    trackColor: Color,
+) {
+    val positionMs by positionMsFlow.collectAsStateWithLifecycle()
+    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.2.dp)
+            .background(trackColor)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress)
+                .height(2.2.dp)
+                .background(Brush.horizontalGradient(listOf(accentStart, accentEnd)))
+        )
     }
 }

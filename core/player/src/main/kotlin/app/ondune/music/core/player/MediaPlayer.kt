@@ -181,6 +181,18 @@ internal class MediaPlayer @Inject constructor(
 
     override suspend fun skipNext() = onMain { engine.seekToNextMediaItem() }
     override suspend fun skipPrevious() = onMain { engine.seekToPreviousMediaItem() }
+    override suspend fun seekToQueueIndex(index: Int) = onMain {
+        if (index in 0 until engine.mediaItemCount) {
+            if (index != engine.currentMediaItemIndex) {
+                engine.seekTo(index, 0L)
+            }
+            if (!engine.isPlaying) {
+                ensureService()
+                engine.play()
+            }
+            publish()
+        }
+    }
 
     override suspend fun playNext(song: Song) = onMain {
         val (mock, _) = queueContext ?: throw OnduneException(FailureKind.UNAVAILABLE, "请先开始播放")

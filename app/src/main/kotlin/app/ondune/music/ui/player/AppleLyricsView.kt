@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -16,7 +17,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -50,6 +53,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -72,19 +76,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import app.ondune.music.core.model.LyricLine
 import app.ondune.music.ui.state.LyricsUiState
 import app.ondune.music.ui.theme.MotionQuality
 import app.ondune.music.ui.theme.OnduneSprings
 import app.ondune.music.ui.theme.applePressable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import java.util.Locale
 import kotlin.math.abs
 
+/**
+ * 120fps frame-interpolated Apple Music–style synchronized lyrics view.
+ * - Uses withFrameNanos interpolation anchored to positionMsFlow (+60ms acoustic lead) so word sweep never lags vocals.
+ * - Uses interactionSource.collectIsDraggedAsState() so programmatic scrolling NEVER falsely pauses auto-centering!
+ * - Uses spring animateScrollBy() for silky center-aligned gliding instead of choppy LazyColumn teleport snaps.
+ */
 @Composable
 fun AppleLyricsView(
     lyricsState: LyricsUiState,
-    positionMs: Long,
+    positionMsFlow: StateFlow<Long>,
+    isPlaying: Boolean,
+    playbackSpeed: Float,
     lyricOffsetMs: Long,
     showTranslation: Boolean,
     showRomanization: Boolean,
@@ -98,15 +115,63 @@ fun AppleLyricsView(
     modifier: Modifier = Modifier,
 ) {
     val lines = lyricsState.data?.lines.orEmpty()
-    val effectiveMs = (positionMs - lyricOffsetMs).coerceAtLeast(0L)
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    val activeIndex by remember(lines, effectiveMs) {
+    // High-precision 60-120fps interpolated lyric clock isolated inside AppleLyricsView
+    var smoothPosMs by remember(lyricsState.songMid) { mutableLongStateOf(positionMsFlow.value) }
+    var anchorPosMs by remember(lyricsState.songMid) { mutableLongStateOf(positionMsFlow.value) }
+    var anchorWallNs by remember(lyricsState.songMid) { mutableLongStateOf(System.nanoTime()) }
+
+    LaunchedEffect(positionMsFlow, lyricsState.songMid) {
+        positionMsFlow.collect { reported ->
+            val nowNs = System.nanoTime()
+            val predicted = if (isPlaying) {
+                anchorPosMs + (((nowNs - anchorWallNs) / 1_000_000.0) * playbackSpeed).toLong()
+            } else anchorPosMs
+            // Re-anchor smoothly if drift > 55ms or paused/seeked
+            if (!isPlaying || abs(reported - predicted) > 55L || reported < predicted) {
+                anchorPosMs = reported
+                anchorWallNs = nowNs
+                smoothPosMs = reported
+            }
+        }
+    }
+
+    LaunchedEffect(lifecycleOwner, isPlaying, playbackSpeed, lyricsState.songMid) {
+        if (!isPlaying) {
+            smoothPosMs = positionMsFlow.value
+            return@LaunchedEffect
+        }
+        anchorPosMs = positionMsFlow.value
+        anchorWallNs = System.nanoTime()
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                withFrameNanos {
+                    val elapsedMs = ((System.nanoTime() - anchorWallNs) / 1_000_000.0 * playbackSpeed).toLong()
+                    smoothPosMs = (anchorPosMs + elapsedMs).coerceAtLeast(0L)
+                }
+            }
+        }
+    }
+
+    // +60ms acoustic lead compensates audio pipeline output latency so gradient matches vocals precisely
+    val acousticLeadMs = if (isPlaying) 60L else 0L
+    val activeIndex by remember(lines, lyricOffsetMs, acousticLeadMs) {
         derivedStateOf {
             if (lines.isEmpty()) -1
             else {
+                val eff = (smoothPosMs + acousticLeadMs - lyricOffsetMs).coerceAtLeast(0L)
+                var lo = 0
+                var hi = lines.lastIndex
                 var found = -1
-                for (i in lines.indices) {
-                    if (effectiveMs >= lines[i].startMs) found = i else break
+                while (lo <= hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (lines[mid].startMs <= eff) {
+                        found = mid
+                        lo = mid + 1
+                    } else {
+                        hi = mid - 1
+                    }
                 }
                 found
             }
@@ -116,17 +181,23 @@ fun AppleLyricsView(
     val isIntroWaiting = lines.isNotEmpty() && activeIndex < 0 && lines.first().startMs > 2_000L
 
     val listState = rememberLazyListState()
-    var lastManualInteractionMs by remember { mutableLongStateOf(0L) }
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
+    var userPausedAutoScroll by remember { mutableStateOf(false) }
     var showOffsetControls by remember { mutableStateOf(false) }
 
-    val isUserScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
-    LaunchedEffect(isUserScrolling) {
-        if (isUserScrolling) lastManualInteractionMs = System.currentTimeMillis()
+    // Only real finger drags pause auto-scroll — programmatic centering NEVER triggers this!
+    LaunchedEffect(isDragged) {
+        if (isDragged) {
+            userPausedAutoScroll = true
+        } else if (userPausedAutoScroll) {
+            delay(2_400L)
+            userPausedAutoScroll = false
+        }
     }
 
     val hasTranslation = remember(lines) { lines.any { !it.translation.isNullOrBlank() } }
     val hasRomanization = remember(lines) { lines.any { !it.romanization.isNullOrBlank() } }
-    val unblurAll = isUserScrolling || (System.currentTimeMillis() - lastManualInteractionMs < 2_500L)
+    val unblurAll = isDragged || userPausedAutoScroll
 
     Column(modifier = modifier.fillMaxSize()) {
         BoxWithConstraints(
@@ -150,19 +221,33 @@ fun AppleLyricsView(
         ) {
             val density = LocalDensity.current
             val viewportHeightPx = with(density) { maxHeight.toPx() }
-            // Keep active line comfortably around 28% from top of viewport on all DPIs
-            val anchorOffsetPx = -(viewportHeightPx * 0.28f).toInt()
-            val topPadDp = (maxHeight * 0.14f).coerceIn(52.dp, 120.dp)
-            val bottomPadDp = (maxHeight * 0.55f).coerceIn(180.dp, 360.dp)
+            val targetCenterY = viewportHeightPx * 0.40f
+            val topPadDp = (maxHeight * 0.34f).coerceIn(110.dp, 220.dp)
+            val bottomPadDp = (maxHeight * 0.56f).coerceIn(200.dp, 380.dp)
 
-            LaunchedEffect(activeIndex, lines.size, anchorOffsetPx) {
-                if (activeIndex < 0 || lines.isEmpty()) return@LaunchedEffect
-                val elapsedSinceManual = System.currentTimeMillis() - lastManualInteractionMs
-                if (elapsedSinceManual < 3_600L) delay(3_600L - elapsedSinceManual)
-                if (!listState.isScrollInProgress) {
-                    runCatching {
-                        val targetItem = activeIndex + if (isIntroWaiting) 1 else 0
-                        listState.animateScrollToItem(index = targetItem, scrollOffset = anchorOffsetPx)
+            // Instant, silky spring centering whenever activeIndex advances or user resumes auto-scroll
+            LaunchedEffect(activeIndex, userPausedAutoScroll, lines.size, viewportHeightPx) {
+                if (activeIndex < 0 || lines.isEmpty() || userPausedAutoScroll) return@LaunchedEffect
+                val targetItem = activeIndex + if (isIntroWaiting) 1 else 0
+                val totalCount = listState.layoutInfo.totalItemsCount
+                if (targetItem !in 0 until totalCount) return@LaunchedEffect
+
+                val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetItem }
+                runCatching {
+                    if (visibleItem != null) {
+                        val itemCenterY = visibleItem.offset + visibleItem.size / 2f
+                        val delta = itemCenterY - targetCenterY
+                        if (abs(delta) > 4f) {
+                            listState.animateScrollBy(
+                                value = delta,
+                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 210f),
+                            )
+                        }
+                    } else {
+                        listState.animateScrollToItem(
+                            index = targetItem,
+                            scrollOffset = -(viewportHeightPx * 0.34f).toInt(),
+                        )
                     }
                 }
             }
@@ -208,7 +293,8 @@ fun AppleLyricsView(
                         if (isIntroWaiting) {
                             item("intro_dots") {
                                 IntroBreathingDots(
-                                    progress = (effectiveMs.toFloat() / lines.first().startMs.toFloat()).coerceIn(0f, 1f)
+                                    progress = ((smoothPosMs + acousticLeadMs - lyricOffsetMs).toFloat() /
+                                        lines.first().startMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
                                 )
                             }
                         }
@@ -222,12 +308,12 @@ fun AppleLyricsView(
                                 isActive = index == activeIndex,
                                 isPast = activeIndex >= 0 && index < activeIndex,
                                 distanceFromActive = distance,
-                                effectivePositionMs = effectiveMs,
+                                effectivePositionProvider = { (smoothPosMs + acousticLeadMs - lyricOffsetMs).coerceAtLeast(0L) },
                                 showTranslation = showTranslation,
                                 showRomanization = showRomanization,
                                 enableDepthBlur = motionQuality == MotionQuality.RICH && !unblurAll,
                                 onClick = {
-                                    lastManualInteractionMs = 0L
+                                    userPausedAutoScroll = false
                                     onSeekTo((line.startMs + lyricOffsetMs).coerceAtLeast(0L))
                                 },
                             )
@@ -237,7 +323,7 @@ fun AppleLyricsView(
             }
         }
 
-        // Compact floating lyric option pills
+        // Liquid-glass floating lyric toolbar pills
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -253,8 +339,8 @@ fun AppleLyricsView(
                     modifier = Modifier
                         .padding(bottom = 8.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(18.dp))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(18.dp))
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -263,11 +349,11 @@ fun AppleLyricsView(
                         modifier = Modifier
                             .size(28.dp)
                             .clip(RoundedCornerShape(9.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .applePressable(onClick = { onAdjustOffset(-500L) }),
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .applePressable(onClick = { onAdjustOffset(-200L) }),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "-0.5秒", tint = Color.White, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Remove, contentDescription = "-0.2秒", tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                     Text(
                         text = String.format(Locale.US, "偏移 %+.1fs", lyricOffsetMs / 1000f),
@@ -278,11 +364,11 @@ fun AppleLyricsView(
                         modifier = Modifier
                             .size(28.dp)
                             .clip(RoundedCornerShape(9.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .applePressable(onClick = { onAdjustOffset(500L) }),
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .applePressable(onClick = { onAdjustOffset(200L) }),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "+0.5秒", tint = Color.White, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = "+0.2秒", tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                     if (lyricOffsetMs != 0L) {
                         Box(
@@ -292,7 +378,7 @@ fun AppleLyricsView(
                                 .applePressable(onClick = onResetOffset),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "重置偏移", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Refresh, contentDescription = "重置偏移", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -322,8 +408,8 @@ fun AppleLyricsView(
 private fun IntroBreathingDots(progress: Float) {
     val transition = rememberInfiniteTransition(label = "introDots")
     val pulse by transition.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1.12f,
+        initialValue = 0.76f,
+        targetValue = 1.15f,
         animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "dotPulse",
     )
@@ -334,7 +420,7 @@ private fun IntroBreathingDots(progress: Float) {
     ) {
         repeat(3) { idx ->
             val lit = progress >= (idx / 3f)
-            val dotAlpha = if (lit) 0.92f else 0.34f
+            val dotAlpha = if (lit) 0.94f else 0.34f
             Box(
                 modifier = Modifier
                     .size(11.dp)
@@ -356,7 +442,7 @@ private fun AppleLyricLineItem(
     isActive: Boolean,
     isPast: Boolean,
     distanceFromActive: Int,
-    effectivePositionMs: Long,
+    effectivePositionProvider: () -> Long,
     showTranslation: Boolean,
     showRomanization: Boolean,
     enableDepthBlur: Boolean,
@@ -364,14 +450,14 @@ private fun AppleLyricLineItem(
 ) {
     val haptic = LocalHapticFeedback.current
     val scale by animateFloatAsState(
-        targetValue = if (isActive) 1.03f else 0.94f,
+        targetValue = if (isActive) 1.04f else 0.94f,
         animationSpec = OnduneSprings.CoverLift,
         label = "lyricScale",
     )
     val baseAlpha by animateFloatAsState(
         targetValue = when {
             isActive -> 1.0f
-            distanceFromActive == 1 -> if (isPast) 0.36f else 0.50f
+            distanceFromActive == 1 -> if (isPast) 0.38f else 0.52f
             distanceFromActive == 2 -> 0.30f
             else -> 0.18f
         },
@@ -381,15 +467,15 @@ private fun AppleLyricLineItem(
     val blurRadius by animateDpAsState(
         targetValue = when {
             !enableDepthBlur || isActive -> 0.dp
-            distanceFromActive == 1 -> 1.5.dp
-            distanceFromActive == 2 -> 2.8.dp
-            else -> 4.0.dp
+            distanceFromActive == 1 -> 1.4.dp
+            distanceFromActive == 2 -> 2.6.dp
+            else -> 3.6.dp
         },
         label = "lyricBlur",
     )
 
     val activeShadow = remember {
-        Shadow(color = Color.White.copy(alpha = 0.24f), offset = Offset.Zero, blurRadius = 14f)
+        Shadow(color = Color.White.copy(alpha = 0.32f), offset = Offset.Zero, blurRadius = 16f)
     }
 
     Column(
@@ -413,36 +499,11 @@ private fun AppleLyricLineItem(
             .padding(vertical = 2.dp),
     ) {
         if (isActive && line.isWordByWord && line.words.isNotEmpty()) {
-            // Single native Text(AnnotatedString) for flawless CJK/Latin wrapping + smooth 33ms word luminosity
-            val annotated = buildAnnotatedString {
-                line.words.forEach { word ->
-                    val dur = (word.endMs - word.startMs).coerceAtLeast(1L)
-                    val raw = ((effectivePositionMs - word.startMs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-                    // Smooth ease-out curve per syllable
-                    val eased = 1f - (1f - raw) * (1f - raw)
-                    val wordAlpha = when {
-                        raw >= 1f -> 1.0f
-                        raw <= 0f -> 0.36f
-                        else -> 0.42f + 0.58f * eased
-                    }
-                    withStyle(
-                        SpanStyle(
-                            color = Color.White.copy(alpha = wordAlpha),
-                            shadow = if (raw > 0.2f) activeShadow else null,
-                        )
-                    ) {
-                        append(word.text)
-                    }
-                }
-            }
-            Text(
-                text = annotated,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 27.sp,
-                    lineHeight = 36.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.3).sp,
-                ),
+            // Isolated 120fps reader: ONLY this active line recomposes on each frame!
+            ActiveWordByWordLine(
+                line = line,
+                effectivePositionProvider = effectivePositionProvider,
+                activeShadow = activeShadow,
             )
         } else {
             Text(
@@ -463,7 +524,7 @@ private fun AppleLyricLineItem(
             Text(
                 text = line.romanization.orEmpty(),
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                color = Color.White.copy(alpha = if (isActive) 0.70f else baseAlpha * 0.72f),
+                color = Color.White.copy(alpha = if (isActive) 0.72f else baseAlpha * 0.72f),
             )
         }
 
@@ -476,10 +537,49 @@ private fun AppleLyricLineItem(
                     lineHeight = 22.sp,
                     fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                 ),
-                color = Color.White.copy(alpha = if (isActive) 0.82f else baseAlpha * 0.76f),
+                color = Color.White.copy(alpha = if (isActive) 0.84f else baseAlpha * 0.76f),
             )
         }
     }
+}
+
+@Composable
+private fun ActiveWordByWordLine(
+    line: LyricLine,
+    effectivePositionProvider: () -> Long,
+    activeShadow: Shadow,
+) {
+    val effectiveMs = effectivePositionProvider()
+    val annotated = buildAnnotatedString {
+        line.words.forEach { word ->
+            val dur = (word.endMs - word.startMs).coerceAtLeast(1L)
+            val raw = ((effectiveMs - word.startMs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            // Snappy ease-out curve so leading edge illuminates crisply right with vocals
+            val eased = 1f - (1f - raw) * (1f - raw) * (1f - raw)
+            val wordAlpha = when {
+                raw >= 1f -> 1.0f
+                raw <= 0f -> 0.36f
+                else -> 0.45f + 0.55f * eased
+            }
+            withStyle(
+                SpanStyle(
+                    color = Color.White.copy(alpha = wordAlpha),
+                    shadow = if (raw > 0.12f) activeShadow else null,
+                )
+            ) {
+                append(word.text)
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        style = MaterialTheme.typography.headlineMedium.copy(
+            fontSize = 27.sp,
+            lineHeight = 36.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.3).sp,
+        ),
+    )
 }
 
 @Composable
@@ -491,16 +591,16 @@ private fun LyricToolbarPill(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (active) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f))
-            .border(0.5.dp, Color.White.copy(alpha = if (active) 0.38f else 0.16f), RoundedCornerShape(14.dp))
+            .background(if (active) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.12f))
+            .border(0.7.dp, Color.White.copy(alpha = if (active) 0.44f else 0.20f), RoundedCornerShape(14.dp))
             .applePressable(pressedScale = 0.92f, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = if (active) Color.White else Color.White.copy(alpha = 0.72f),
+            color = if (active) Color.White else Color.White.copy(alpha = 0.76f),
         )
     }
 }

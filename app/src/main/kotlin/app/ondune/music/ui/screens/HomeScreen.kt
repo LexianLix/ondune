@@ -29,6 +29,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import app.ondune.music.ui.graphics.LiquidGlassCircleButton
+import app.ondune.music.ui.graphics.LiquidGlassSurface
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -138,36 +144,32 @@ fun HomeScreen(
     val quickPickColWidth = (screenWidthDp - 64).coerceIn(268, 340).dp
     val signedIn = authState as? AuthState.SignedIn
 
-    val ambientPrimary by animateColorAsState(atmosphere.primary, tween(900), label = "homeAmb1")
     val ambientAccent by animateColorAsState(atmosphere.accent, tween(900), label = "homeAmb2")
+    val listState = rememberLazyListState()
+
+    val shouldLoadMore by remember(state.discoveryNextPage, state.loadingMoreDiscovery, state.loading) {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 4 && lastVisible >= total - 3 && state.discoveryNextPage != null && !state.loadingMoreDiscovery && !state.loading
+        }
+    }
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) viewModel.loadMoreDiscovery()
+    }
 
     PullToRefreshBox(
         isRefreshing = state.refreshing,
         onRefresh = { viewModel.load(isRefresh = true) },
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.background),
+        modifier = Modifier.fillMaxSize(),
     ) {
-        // Dynamic cover-tinted Ambient Top Aurora Wash (NeriPlayer-inspired living surface)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(340.dp)
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to ambientPrimary.copy(alpha = if (palette.isDark) 0.30f else 0.16f),
-                        0.45f to ambientAccent.copy(alpha = if (palette.isDark) 0.12f else 0.06f),
-                        1.0f to Color.Transparent,
-                    )
-                )
-        )
-
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            // Personalized Editorial Header with Live Avatar & Greeting
+            // Personalized Editorial Header with Live Avatar & Liquid Glass Action Orbs
             item("home_header") {
                 Row(
                     modifier = Modifier
@@ -188,11 +190,10 @@ fun HomeScreen(
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .shadow(6.dp, CircleShape, ambientColor = ambientPrimary.copy(alpha = 0.4f))
                                 .clip(CircleShape)
                                 .background(palette.surfaceElevated)
                                 .border(
-                                    width = 1.4.dp,
+                                    width = 1.5.dp,
                                     brush = Brush.linearGradient(listOf(palette.accent, ambientAccent)),
                                     shape = CircleShape,
                                 ),
@@ -203,6 +204,7 @@ fun HomeScreen(
                                     url = signedIn.user.avatarUrl,
                                     contentDescription = signedIn.user.name,
                                     shape = CircleShape,
+                                    borderWidth = 0.dp,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else {
@@ -238,23 +240,16 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .onGloballyPositioned { coords ->
-                                    val pos = coords.positionInWindow()
-                                    themeBtnCenter = Offset(
-                                        pos.x + coords.size.width / 2f,
-                                        pos.y + coords.size.height / 2f,
-                                    )
-                                }
-                                .clip(CircleShape)
-                                .background(palette.surface.copy(alpha = if (palette.isDark) 0.72f else 0.86f))
-                                .border(0.6.dp, palette.glassBorder, CircleShape)
-                                .applePressable(pressedScale = 0.88f) {
-                                    onToggleThemeWithReveal(themeBtnCenter)
-                                },
-                            contentAlignment = Alignment.Center,
+                        LiquidGlassCircleButton(
+                            onClick = { onToggleThemeWithReveal(themeBtnCenter) },
+                            size = 40.dp,
+                            modifier = Modifier.onGloballyPositioned { coords ->
+                                val pos = coords.positionInWindow()
+                                themeBtnCenter = Offset(
+                                    pos.x + coords.size.width / 2f,
+                                    pos.y + coords.size.height / 2f,
+                                )
+                            },
                         ) {
                             Icon(
                                 imageVector = if (palette.isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
@@ -263,14 +258,9 @@ fun HomeScreen(
                                 modifier = Modifier.size(19.dp),
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(palette.surface.copy(alpha = if (palette.isDark) 0.72f else 0.86f))
-                                .border(0.6.dp, palette.glassBorder, CircleShape)
-                                .applePressable(pressedScale = 0.88f, onClick = onOpenSearch),
-                            contentAlignment = Alignment.Center,
+                        LiquidGlassCircleButton(
+                            onClick = onOpenSearch,
+                            size = 40.dp,
                         ) {
                             Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
                         }
@@ -640,6 +630,88 @@ fun HomeScreen(
                         )
                     }
                 }
+
+                // Infinite-Scroll Discovery Feed (keeps loading pages seamlessly as you scroll down!)
+                if (state.discoveryPlaylists.isNotEmpty()) {
+                    item("home_infinite_header") {
+                        EditorialSectionHeader(
+                            title = "无限发现",
+                            subtitle = "继续下滑探索更多精选歌单",
+                            actionLabel = "广场",
+                            onActionClick = onOpenBrowse,
+                        )
+                    }
+                    val discoveryRows = state.discoveryPlaylists.chunked(2)
+                    items(discoveryRows.withIndex().toList(), key = { "disc_row_${it.index}_${it.value.first().id}" }) { (_, pair) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            pair.forEach { playlist ->
+                                LiquidGlassSurface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .applePressable(pressedScale = 0.96f) {
+                                            onOpenCollection(
+                                                CollectionKind.PLAYLIST,
+                                                playlist.id,
+                                                playlist.title,
+                                                playlist.description.ifBlank { "${playlist.trackCount} 首歌曲" },
+                                                playlist.coverUrl,
+                                                false,
+                                                false,
+                                            )
+                                        },
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        OnduneArtwork(
+                                            url = playlist.coverUrl,
+                                            contentDescription = playlist.title,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = playlist.title,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = palette.textPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 2.dp),
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                    if (state.loadingMoreDiscovery || state.discoveryNextPage != null) {
+                        item("home_infinite_footer") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state.loadingMoreDiscovery) {
+                                    CircularProgressIndicator(
+                                        color = palette.accent,
+                                        strokeWidth = 2.2.dp,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                } else {
+                                    TextButton(onClick = { viewModel.loadMoreDiscovery() }) {
+                                        Text("加载更多歌单", color = palette.accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -739,32 +811,33 @@ private fun HomeQuickActionTile(
     modifier: Modifier = Modifier,
 ) {
     val palette = OnduneColors.current
-    val shape = RoundedCornerShape(18.dp)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(palette.surface.copy(alpha = if (palette.isDark) 0.72f else 0.92f))
-            .border(0.6.dp, palette.glassBorder, shape)
-            .applePressable(pressedScale = 0.92f, onClick = onClick)
-            .padding(vertical = 12.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(20.dp),
+        accentTint = tint,
+        modifier = modifier.applePressable(pressedScale = 0.92f, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(tint.copy(alpha = if (palette.isDark) 0.22f else 0.14f)),
-            contentAlignment = Alignment.Center,
+        Column(
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = if (palette.isDark) 0.22f else 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.textPrimary,
+                maxLines = 1,
+            )
         }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = palette.textPrimary,
-            maxLines = 1,
-        )
     }
 }
 

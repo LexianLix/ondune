@@ -69,13 +69,7 @@ fun exponentialRubberBand(distancePx: Float, peakPx: Float): Float {
     return sign(distancePx) * peakPx * (1f - exp(-abs(distancePx) / peakPx))
 }
 
-fun captureViewSnapshot(view: View): ImageBitmap? = runCatching {
-    if (view.width <= 0 || view.height <= 0) return null
-    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-    val canvas = android.graphics.Canvas(bitmap)
-    view.draw(canvas)
-    bitmap.asImageBitmap()
-}.getOrNull()
+fun captureViewSnapshot(view: View): ImageBitmap? = null
 
 /**
  * Living animated sine-wave playback progress slider inspired by NeriPlayer's WaveformSlider

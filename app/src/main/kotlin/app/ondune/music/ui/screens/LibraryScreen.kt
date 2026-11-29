@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.rounded.Sync
-import app.ondune.music.ui.graphics.ArtworkAtmosphere
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +64,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ondune.music.core.model.AuthState
 import app.ondune.music.core.model.Playlist
+import app.ondune.music.ui.graphics.ArtworkAtmosphere
 import app.ondune.music.ui.graphics.EditorialSectionHeader
+import app.ondune.music.ui.graphics.LiquidGlassCircleButton
+import app.ondune.music.ui.graphics.LiquidGlassSurface
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.graphics.SquareCoverCard
 import app.ondune.music.ui.state.CollectionKind
@@ -104,28 +106,9 @@ fun LibraryScreen(
         ?: state.collectedPlaylists.firstOrNull()?.coverUrl
         ?: state.ownPlaylists.firstOrNull()?.coverUrl
 
-    val ambientPrimary by animateColorAsState(atmosphere.primary, tween(900), label = "libAmb1")
     val ambientAccent by animateColorAsState(atmosphere.accent, tween(900), label = "libAmb2")
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.background),
-    ) {
-        // Dynamic cover-tinted Ambient Top Aurora Wash
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(300.dp)
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to ambientPrimary.copy(alpha = if (palette.isDark) 0.28f else 0.14f),
-                        0.5f to ambientAccent.copy(alpha = if (palette.isDark) 0.10f else 0.05f),
-                        1.0f to Color.Transparent,
-                    )
-                )
-        )
-
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = bottomPadding),
@@ -145,111 +128,96 @@ fun LibraryScreen(
                     style = MaterialTheme.typography.displaySmall,
                     color = palette.textPrimary,
                 )
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(palette.surface.copy(alpha = if (palette.isDark) 0.72f else 0.86f))
-                        .border(0.6.dp, palette.glassBorder, CircleShape)
-                        .applePressable(pressedScale = 0.88f, onClick = onOpenSettings),
-                    contentAlignment = Alignment.Center,
+                LiquidGlassCircleButton(
+                    onClick = onOpenSettings,
+                    size = 42.dp,
                 ) {
                     Icon(Icons.Rounded.Settings, contentDescription = "设置", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
                 }
             }
         }
 
-        // Signature Frosted Profile Hero Card
+        // Crystal-clear iOS 26 Liquid Glass Profile Hero Card (zero muddy shadow artifacts!)
         item("lib_profile") {
-            val cardShape = RoundedCornerShape(24.dp)
-            Row(
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(26.dp),
+                accentTint = atmosphere.primary,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .shadow(if (palette.isDark) 12.dp else 8.dp, cardShape, ambientColor = ambientPrimary.copy(alpha = 0.25f))
-                    .clip(cardShape)
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                palette.surface.copy(alpha = if (palette.isDark) 0.86f else 0.96f),
-                                ambientPrimary.copy(alpha = if (palette.isDark) 0.24f else 0.10f),
-                            )
-                        )
-                    )
-                    .border(0.8.dp, palette.glassBorder, cardShape)
-                    .applePressable(pressedScale = 0.98f, onClick = onOpenAccount)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .applePressable(pressedScale = 0.98f, onClick = onOpenAccount),
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(62.dp)
-                        .shadow(8.dp, CircleShape, ambientColor = palette.accent.copy(alpha = 0.35f))
-                        .clip(CircleShape)
-                        .background(palette.surfaceElevated)
-                        .border(
-                            width = 1.6.dp,
-                            brush = Brush.linearGradient(listOf(palette.accent, ambientAccent)),
-                            shape = CircleShape,
-                        ),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (signedIn != null && !signedIn.user.avatarUrl.isNullOrBlank()) {
-                        OnduneArtwork(
-                            url = signedIn.user.avatarUrl,
-                            contentDescription = signedIn.user.name,
-                            shape = CircleShape,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.accent, modifier = Modifier.size(30.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(60.dp)
+                            .clip(CircleShape)
+                            .background(palette.surfaceElevated)
+                            .border(
+                                width = 1.6.dp,
+                                brush = Brush.linearGradient(listOf(palette.accent, ambientAccent)),
+                                shape = CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (signedIn != null && !signedIn.user.avatarUrl.isNullOrBlank()) {
+                            OnduneArtwork(
+                                url = signedIn.user.avatarUrl,
+                                contentDescription = signedIn.user.name,
+                                shape = CircleShape,
+                                borderWidth = 0.dp,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.accent, modifier = Modifier.size(28.dp))
+                        }
                     }
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = signedIn?.user?.name ?: "点击登录 QQ 音乐",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (signedIn != null && !useMockData) Color(0xFF34D399) else palette.accent)
-                        )
-                        Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = when {
-                                signedIn != null && !useMockData -> "QQ 音乐 · 已同步账号"
-                                useMockData -> "演示曲库模式 · 点击登录"
-                                else -> "手机号验证码 / QQ / 微信扫码"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.textSecondary,
+                            text = signedIn?.user?.name ?: "点击登录 QQ 音乐",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = palette.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (signedIn != null && !useMockData) Color(0xFF34D399) else palette.accent)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = when {
+                                    signedIn != null && !useMockData -> "QQ 音乐 · 已同步账号"
+                                    useMockData -> "演示曲库模式 · 点击登录"
+                                    else -> "手机号验证码 / QQ / 微信扫码"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                }
-                if (signedIn != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(palette.surfaceElevated.copy(alpha = 0.85f))
-                            .border(0.6.dp, palette.glassBorder, CircleShape)
-                            .applePressable(pressedScale = 0.86f) {
+                    if (signedIn != null) {
+                        LiquidGlassCircleButton(
+                            onClick = {
                                 onRefreshProfile()
                                 viewModel.refresh()
                             },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Sync, contentDescription = "同步头像与资料", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                            size = 36.dp,
+                        ) {
+                            Icon(Icons.Rounded.Sync, contentDescription = "同步头像与资料", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
@@ -344,10 +312,10 @@ fun LibraryScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(48.dp)
+                                .shadow(8.dp, CircleShape)
                                 .clip(CircleShape)
-                                .background(Color.White)
-                                .shadow(8.dp, CircleShape),
+                                .background(Color.White),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -362,7 +330,7 @@ fun LibraryScreen(
             }
         }
 
-        // Quick Pills (Recent Plays + Offline Cache)
+        // Liquid Glass Quick Pills (Recent Plays + Offline Cache)
         item("lib_quick_pills") {
             Row(
                 modifier = Modifier
@@ -370,11 +338,10 @@ fun LibraryScreen(
                     .padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.surfaceElevated)
                         .applePressable(pressedScale = 0.95f) {
                             onOpenCollection(
                                 CollectionKind.RECENT,
@@ -385,28 +352,35 @@ fun LibraryScreen(
                                 false,
                                 false,
                             )
-                        }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.History, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("最近播放 · ${recents.size}", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(Icons.Rounded.History, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("最近播放 · ${recents.size}", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                    }
                 }
-                Row(
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.surfaceElevated)
-                        .applePressable(pressedScale = 0.95f, onClick = onOpenDownloads)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
+                        .applePressable(pressedScale = 0.95f, onClick = onOpenDownloads),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.DownloadDone, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("离线缓存", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(Icons.Rounded.DownloadDone, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("离线缓存", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                    }
                 }
             }
         }
@@ -426,13 +400,9 @@ fun LibraryScreen(
                         style = MaterialTheme.typography.headlineMedium,
                         color = palette.textPrimary,
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(palette.surfaceElevated)
-                            .applePressable(pressedScale = 0.88f) { showCreateDialog = true },
-                        contentAlignment = Alignment.Center,
+                    LiquidGlassCircleButton(
+                        onClick = { showCreateDialog = true },
+                        size = 36.dp,
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = "新建歌单", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
                     }
@@ -599,19 +569,35 @@ private fun MusicOneTabPill(
     modifier: Modifier = Modifier,
 ) {
     val palette = OnduneColors.current
-    Box(
-        modifier = modifier
-            .height(42.dp)
-            .clip(RoundedCornerShape(21.dp))
-            .background(if (selected) palette.primaryButtonBg else palette.surfaceElevated)
-            .applePressable(pressedScale = 0.95f, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = if (selected) palette.primaryButtonFg else palette.textSecondary,
-        )
+    if (selected) {
+        Box(
+            modifier = modifier
+                .height(42.dp)
+                .clip(RoundedCornerShape(21.dp))
+                .background(palette.primaryButtonBg)
+                .applePressable(pressedScale = 0.95f, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.primaryButtonFg,
+            )
+        }
+    } else {
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(21.dp),
+            modifier = modifier
+                .height(42.dp)
+                .applePressable(pressedScale = 0.95f, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.textSecondary,
+            )
+        }
     }
 }
 
@@ -644,20 +630,22 @@ private fun PlaylistTwoColumnGrid(
                                 shape = RoundedCornerShape(18.dp),
                                 modifier = Modifier.fillMaxSize(),
                             )
-                            IconButton(
-                                onClick = { onSecondaryAction(playlist) },
+                            Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(6.dp)
-                                    .size(30.dp)
+                                    .padding(8.dp)
+                                    .size(28.dp)
                                     .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.42f)),
+                                    .background(Color.Black.copy(alpha = 0.46f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                                    .applePressable(pressedScale = 0.86f) { onSecondaryAction(playlist) },
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = if (playlist.isOwned) "删除歌单" else "取消收藏",
-                                    tint = Color.White.copy(alpha = 0.92f),
-                                    modifier = Modifier.size(16.dp),
+                                    tint = Color.White.copy(alpha = 0.94f),
+                                    modifier = Modifier.size(15.dp),
                                 )
                             }
                         }

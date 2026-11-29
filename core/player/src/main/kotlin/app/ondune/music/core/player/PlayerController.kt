@@ -17,6 +17,7 @@ interface PlayerController {
     suspend fun seekTo(positionMs: Long)
     suspend fun skipNext()
     suspend fun skipPrevious()
+    suspend fun seekToQueueIndex(index: Int)
     suspend fun playNext(song: Song)
     suspend fun moveQueueItem(from: Int, to: Int)
     suspend fun removeQueueItem(index: Int)

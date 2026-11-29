@@ -255,6 +255,10 @@ class OnduneAppViewModel @Inject constructor(
         viewModelScope.launch { runCatching { player.skipPrevious() } }
     }
 
+    fun jumpToQueueIndex(index: Int) {
+        viewModelScope.launch { runCatching { player.seekToQueueIndex(index) } }
+    }
+
     fun playNext(song: Song) {
         viewModelScope.launch {
             runCatching { player.playNext(song) }

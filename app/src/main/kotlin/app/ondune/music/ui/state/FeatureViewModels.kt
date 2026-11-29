@@ -49,18 +49,23 @@ data class HomeUiState(
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val feed: HomeFeed = HomeFeed(),
+    val discoveryPlaylists: List<Playlist> = emptyList(),
+    val discoveryNextPage: Int? = 1,
+    val loadingMoreDiscovery: Boolean = false,
     val error: String? = null,
 )
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val homeRepository: HomeRepository,
+    private val browseRepository: BrowseRepository,
     private val settingsRepository: SettingsRepository,
     private val authRepository: AuthRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+    private var discoveryCategoryId: String = "10000000"
 
     init {
         viewModelScope.launch {
@@ -79,17 +84,56 @@ class HomeViewModel @Inject constructor(
                 refreshing = isRefresh,
                 error = null,
             )
-            runCatching { homeRepository.home() }
-                .onSuccess { feed ->
-                    _uiState.value = HomeUiState(loading = false, refreshing = false, feed = feed)
+            runCatching {
+                coroutineScope {
+                    val feedJob = async { homeRepository.home() }
+                    val catsJob = async { runCatching { browseRepository.playlistCategories() }.getOrDefault(emptyList()) }
+                    val feed = feedJob.await()
+                    val cats = catsJob.await()
+                    discoveryCategoryId = cats.firstOrNull { it.id == "10000000" }?.id
+                        ?: cats.firstOrNull()?.id
+                        ?: "10000000"
+                    val firstDiscovery = runCatching {
+                        browseRepository.playlists(discoveryCategoryId, page = 1, pageSize = 20)
+                    }.getOrNull()
+                    Triple(feed, firstDiscovery?.items.orEmpty(), firstDiscovery?.nextPage)
                 }
-                .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(
-                        loading = false,
-                        refreshing = false,
-                        error = err.toFriendlyMessage(),
-                    )
-                }
+            }.onSuccess { (feed, discovery, nextPage) ->
+                _uiState.value = HomeUiState(
+                    loading = false,
+                    refreshing = false,
+                    feed = feed,
+                    discoveryPlaylists = discovery,
+                    discoveryNextPage = nextPage,
+                    loadingMoreDiscovery = false,
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    refreshing = false,
+                    error = err.toFriendlyMessage(),
+                )
+            }
+        }
+    }
+
+    fun loadMoreDiscovery() {
+        val current = _uiState.value
+        val next = current.discoveryNextPage ?: return
+        if (current.loading || current.loadingMoreDiscovery) return
+        viewModelScope.launch {
+            _uiState.value = current.copy(loadingMoreDiscovery = true)
+            runCatching {
+                browseRepository.playlists(discoveryCategoryId, page = next, pageSize = 20)
+            }.onSuccess { page ->
+                _uiState.value = _uiState.value.copy(
+                    discoveryPlaylists = (_uiState.value.discoveryPlaylists + page.items).distinctBy { it.id },
+                    discoveryNextPage = page.nextPage,
+                    loadingMoreDiscovery = false,
+                )
+            }.onFailure {
+                _uiState.value = _uiState.value.copy(loadingMoreDiscovery = false)
+            }
         }
     }
 }
