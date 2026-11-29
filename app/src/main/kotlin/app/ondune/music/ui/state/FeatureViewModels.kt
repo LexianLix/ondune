@@ -1,0 +1,730 @@
+package app.ondune.music.ui.state
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.ondune.music.core.data.AuthRepository
+import app.ondune.music.core.data.BrowseRepository
+import app.ondune.music.core.data.DownloadRepository
+import app.ondune.music.core.data.HomeRepository
+import app.ondune.music.core.data.LibraryRepository
+import app.ondune.music.core.data.SearchRepository
+import app.ondune.music.core.data.SettingsRepository
+import app.ondune.music.core.model.Album
+import app.ondune.music.core.model.Artist
+import app.ondune.music.core.model.ArtistDetails
+import app.ondune.music.core.model.AuthState
+import app.ondune.music.core.model.Chart
+import app.ondune.music.core.model.DownloadTask
+import app.ondune.music.core.model.HomeFeed
+import app.ondune.music.core.model.LoginProvider
+import app.ondune.music.core.model.Playlist
+import app.ondune.music.core.model.PlaylistCategory
+import app.ondune.music.core.model.QrLoginSession
+import app.ondune.music.core.model.QrLoginStatus
+import app.ondune.music.core.model.RecentPlay
+import app.ondune.music.core.model.SearchResult
+import app.ondune.music.core.model.SearchSuggestion
+import app.ondune.music.core.model.SearchType
+import app.ondune.music.core.model.Song
+import app.ondune.music.ui.theme.toFriendlyMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+// ---------------- Home ----------------
+
+data class HomeUiState(
+    val loading: Boolean = true,
+    val refreshing: Boolean = false,
+    val feed: HomeFeed = HomeFeed(),
+    val error: String? = null,
+)
+
+@HiltViewModel
+class HomeViewModel @Inject constructor(
+    private val homeRepository: HomeRepository,
+    private val settingsRepository: SettingsRepository,
+    private val authRepository: AuthRepository,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(HomeUiState())
+    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            combine(settingsRepository.useMockData, authRepository.state) { mock, auth ->
+                mock to (auth is AuthState.SignedIn)
+            }.distinctUntilChanged().collect {
+                load(isRefresh = false)
+            }
+        }
+    }
+
+    fun load(isRefresh: Boolean = true) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                loading = !isRefresh && _uiState.value.feed.daily.isEmpty() && _uiState.value.feed.featured.isEmpty(),
+                refreshing = isRefresh,
+                error = null,
+            )
+            runCatching { homeRepository.home() }
+                .onSuccess { feed ->
+                    _uiState.value = HomeUiState(loading = false, refreshing = false, feed = feed)
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        loading = false,
+                        refreshing = false,
+                        error = err.toFriendlyMessage(),
+                    )
+                }
+        }
+    }
+}
+
+// ---------------- Browse ----------------
+
+data class BrowseUiState(
+    val loading: Boolean = true,
+    val charts: List<Chart> = emptyList(),
+    val categories: List<PlaylistCategory> = emptyList(),
+    val selectedCategoryId: String? = null,
+    val categoryPlaylists: List<Playlist> = emptyList(),
+    val categoryLoading: Boolean = false,
+    val newSongs: List<Song> = emptyList(),
+    val newAlbums: List<Album> = emptyList(),
+    val popularArtists: List<Artist> = emptyList(),
+    val error: String? = null,
+)
+
+@HiltViewModel
+class BrowseViewModel @Inject constructor(
+    private val browseRepository: BrowseRepository,
+    private val settingsRepository: SettingsRepository,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(BrowseUiState())
+    val uiState: StateFlow<BrowseUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            settingsRepository.useMockData.collect { load() }
+        }
+    }
+
+    fun load() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(loading = true, error = null)
+            runCatching {
+                coroutineScope {
+                    val chartsDef = async { runCatching { browseRepository.charts() }.getOrDefault(emptyList()) }
+                    val catsDef = async { runCatching { browseRepository.playlistCategories() }.getOrDefault(emptyList()) }
+                    val songsDef = async { runCatching { browseRepository.newSongs(1, 15).items }.getOrDefault(emptyList()) }
+                    val albumsDef = async { runCatching { browseRepository.newAlbums(1, 12).items }.getOrDefault(emptyList()) }
+                    val artistsDef = async { runCatching { browseRepository.popularArtists(1, 12).items }.getOrDefault(emptyList()) }
+
+                    val charts = chartsDef.await()
+                    val cats = catsDef.await()
+                    val firstCatId = cats.firstOrNull()?.id
+                    val firstPlaylists = if (firstCatId != null) {
+                        runCatching { browseRepository.playlists(firstCatId, 1, 12).items }.getOrDefault(emptyList())
+                    } else emptyList()
+
+                    BrowseUiState(
+                        loading = false,
+                        charts = charts,
+                        categories = cats,
+                        selectedCategoryId = firstCatId,
+                        categoryPlaylists = firstPlaylists,
+                        newSongs = songsDef.await(),
+                        newAlbums = albumsDef.await(),
+                        popularArtists = artistsDef.await(),
+                    )
+                }
+            }.onSuccess { state ->
+                _uiState.value = state
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(loading = false, error = err.toFriendlyMessage())
+            }
+        }
+    }
+
+    fun selectCategory(categoryId: String) {
+        if (_uiState.value.selectedCategoryId == categoryId) return
+        _uiState.value = _uiState.value.copy(selectedCategoryId = categoryId, categoryLoading = true)
+        viewModelScope.launch {
+            runCatching { browseRepository.playlists(categoryId, 1, 18).items }
+                .onSuccess { list ->
+                    _uiState.value = _uiState.value.copy(categoryPlaylists = list, categoryLoading = false)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(categoryLoading = false)
+                }
+        }
+    }
+}
+
+// ---------------- Search ----------------
+
+data class SearchUiState(
+    val query: String = "",
+    val submittedQuery: String = "",
+    val activeType: SearchType = SearchType.SONG,
+    val hotKeywords: List<SearchSuggestion> = emptyList(),
+    val suggestions: List<SearchSuggestion> = emptyList(),
+    val searching: Boolean = false,
+    val loadingMore: Boolean = false,
+    val result: SearchResult? = null,
+    val error: String? = null,
+)
+
+@HiltViewModel
+class SearchViewModel @Inject constructor(
+    private val searchRepository: SearchRepository,
+    private val settingsRepository: SettingsRepository,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(SearchUiState())
+    val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
+
+    private var suggestionJob: Job? = null
+    private var searchJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            settingsRepository.useMockData.collect {
+                loadHotKeywords()
+                if (_uiState.value.submittedQuery.isNotBlank()) {
+                    submitSearch(_uiState.value.submittedQuery, _uiState.value.activeType)
+                }
+            }
+        }
+    }
+
+    private fun loadHotKeywords() {
+        viewModelScope.launch {
+            runCatching { searchRepository.hotKeywords() }
+                .onSuccess { _uiState.value = _uiState.value.copy(hotKeywords = it) }
+        }
+    }
+
+    fun onQueryChanged(text: String) {
+        _uiState.value = _uiState.value.copy(query = text)
+        suggestionJob?.cancel()
+        if (text.isBlank()) {
+            _uiState.value = _uiState.value.copy(
+                suggestions = emptyList(),
+                submittedQuery = "",
+                result = null,
+                error = null,
+            )
+            return
+        }
+        suggestionJob = viewModelScope.launch {
+            delay(220)
+            runCatching { searchRepository.suggestions(text.trim()) }
+                .onSuccess { list ->
+                    _uiState.value = _uiState.value.copy(suggestions = list)
+                }
+        }
+    }
+
+    fun submitSearch(query: String = _uiState.value.query, type: SearchType = _uiState.value.activeType) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        suggestionJob?.cancel()
+        searchJob?.cancel()
+        _uiState.value = _uiState.value.copy(
+            query = clean,
+            submittedQuery = clean,
+            activeType = type,
+            suggestions = emptyList(),
+            searching = true,
+            error = null,
+        )
+        searchJob = viewModelScope.launch {
+            runCatching { searchRepository.search(clean, type, page = 1, pageSize = 30) }
+                .onSuccess { res ->
+                    _uiState.value = _uiState.value.copy(searching = false, result = res)
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(searching = false, error = err.toFriendlyMessage())
+                }
+        }
+    }
+
+    fun selectType(type: SearchType) {
+        if (_uiState.value.activeType == type && _uiState.value.result != null) return
+        _uiState.value = _uiState.value.copy(activeType = type)
+        if (_uiState.value.submittedQuery.isNotBlank()) {
+            submitSearch(_uiState.value.submittedQuery, type)
+        }
+    }
+
+    fun loadMore() {
+        val state = _uiState.value
+        val current = state.result ?: return
+        val next = current.nextPage ?: return
+        if (state.loadingMore || state.submittedQuery.isBlank()) return
+        viewModelScope.launch {
+            _uiState.value = state.copy(loadingMore = true)
+            runCatching { searchRepository.search(state.submittedQuery, state.activeType, page = next, pageSize = 30) }
+                .onSuccess { page ->
+                    val merged = current.copy(
+                        page = page.page,
+                        nextPage = page.nextPage,
+                        songs = (current.songs + page.songs).distinctBy { it.mid },
+                        albums = (current.albums + page.albums).distinctBy { it.mid },
+                        artists = (current.artists + page.artists).distinctBy { it.mid },
+                        playlists = (current.playlists + page.playlists).distinctBy { it.id },
+                        lyricHits = current.lyricHits + page.lyricHits,
+                    )
+                    _uiState.value = _uiState.value.copy(loadingMore = false, result = merged)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(loadingMore = false)
+                }
+        }
+    }
+
+    fun clearQuery() {
+        suggestionJob?.cancel()
+        searchJob?.cancel()
+        _uiState.value = _uiState.value.copy(
+            query = "",
+            submittedQuery = "",
+            suggestions = emptyList(),
+            result = null,
+            error = null,
+        )
+    }
+}
+
+// ---------------- Library ----------------
+
+data class LibraryUiState(
+    val loading: Boolean = true,
+    val likedCount: Int = 0,
+    val ownPlaylists: List<Playlist> = emptyList(),
+    val collectedPlaylists: List<Playlist> = emptyList(),
+    val collectedAlbums: List<Album> = emptyList(),
+    val followedArtists: List<Artist> = emptyList(),
+    val error: String? = null,
+)
+
+@HiltViewModel
+class LibraryViewModel @Inject constructor(
+    private val libraryRepository: LibraryRepository,
+    private val settingsRepository: SettingsRepository,
+    private val authRepository: AuthRepository,
+) : ViewModel() {
+
+    val recentPlays: StateFlow<List<RecentPlay>> = libraryRepository.recentPlays.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList(),
+    )
+
+    private val _uiState = MutableStateFlow(LibraryUiState())
+    val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            combine(settingsRepository.useMockData, authRepository.state) { mock, auth ->
+                mock to (auth is AuthState.SignedIn)
+            }.distinctUntilChanged().collect {
+                refresh()
+            }
+        }
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(loading = true, error = null)
+            runCatching {
+                coroutineScope {
+                    val liked = async { runCatching { libraryRepository.likedSongs(1, 30).items.size }.getOrDefault(0) }
+                    val own = async { runCatching { libraryRepository.ownPlaylists(1, 50).items }.getOrDefault(emptyList()) }
+                    val col = async { runCatching { libraryRepository.collectedPlaylists(1, 50).items }.getOrDefault(emptyList()) }
+                    val alb = async { runCatching { libraryRepository.collectedAlbums(1, 30).items }.getOrDefault(emptyList()) }
+                    val art = async { runCatching { libraryRepository.followedArtists(1, 30).items }.getOrDefault(emptyList()) }
+                    LibraryUiState(
+                        loading = false,
+                        likedCount = liked.await(),
+                        ownPlaylists = own.await(),
+                        collectedPlaylists = col.await(),
+                        collectedAlbums = alb.await(),
+                        followedArtists = art.await(),
+                    )
+                }
+            }.onSuccess { _uiState.value = it }
+                .onFailure { _uiState.value = _uiState.value.copy(loading = false, error = it.toFriendlyMessage()) }
+        }
+    }
+
+    fun createPlaylist(title: String, onDone: (String) -> Unit) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { libraryRepository.createPlaylist(clean) }
+                .onSuccess {
+                    refresh()
+                    onDone("已新建歌单「${it.title}」")
+                }
+                .onFailure { onDone(it.toFriendlyMessage()) }
+        }
+    }
+
+    fun deletePlaylist(playlist: Playlist, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { libraryRepository.deletePlaylist(playlist.id) }
+                .onSuccess {
+                    refresh()
+                    onDone("已删除歌单「${playlist.title}」")
+                }
+                .onFailure { onDone(it.toFriendlyMessage()) }
+        }
+    }
+
+    fun uncollectPlaylist(playlist: Playlist, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { libraryRepository.setPlaylistCollected(playlist.id, false) }
+                .onSuccess {
+                    refresh()
+                    onDone("已取消收藏「${playlist.title}」")
+                }
+                .onFailure { onDone(it.toFriendlyMessage()) }
+        }
+    }
+}
+
+// ---------------- Collection Detail ----------------
+
+enum class CollectionKind {
+    PLAYLIST, ALBUM, CHART, LIKED, RECENT, DAILY, RADAR, NEW_SONGS
+}
+
+data class CollectionUiState(
+    val loading: Boolean = true,
+    val loadingMore: Boolean = false,
+    val title: String = "",
+    val subtitle: String = "",
+    val coverUrl: String? = null,
+    val isOwned: Boolean = false,
+    val isCollected: Boolean = false,
+    val songs: List<Song> = emptyList(),
+    val nextPage: Int? = null,
+    val error: String? = null,
+)
+
+@HiltViewModel
+class CollectionViewModel @Inject constructor(
+    private val browseRepository: BrowseRepository,
+    private val libraryRepository: LibraryRepository,
+    private val homeRepository: HomeRepository,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(CollectionUiState())
+    val uiState: StateFlow<CollectionUiState> = _uiState.asStateFlow()
+
+    private var currentKind: CollectionKind = CollectionKind.PLAYLIST
+    private var currentId: String = ""
+
+    fun load(
+        kind: CollectionKind,
+        id: String,
+        title: String,
+        subtitle: String = "",
+        coverUrl: String? = null,
+        isOwned: Boolean = false,
+        isCollected: Boolean = false,
+    ) {
+        currentKind = kind
+        currentId = id
+        _uiState.value = CollectionUiState(
+            loading = true,
+            title = title,
+            subtitle = subtitle,
+            coverUrl = coverUrl,
+            isOwned = isOwned,
+            isCollected = isCollected,
+        )
+        viewModelScope.launch {
+            runCatching {
+                when (kind) {
+                    CollectionKind.PLAYLIST -> browseRepository.playlistSongs(id, 1, 40)
+                    CollectionKind.ALBUM -> browseRepository.albumSongs(id, 1, 50)
+                    CollectionKind.CHART -> browseRepository.chartSongs(id, 1, 50)
+                    CollectionKind.LIKED -> libraryRepository.likedSongs(1, 50)
+                    CollectionKind.NEW_SONGS -> browseRepository.newSongs(1, 50)
+                    CollectionKind.DAILY -> app.ondune.music.core.model.Page(homeRepository.home().daily)
+                    CollectionKind.RADAR -> app.ondune.music.core.model.Page(homeRepository.home().radar)
+                    CollectionKind.RECENT -> app.ondune.music.core.model.Page(emptyList())
+                }
+            }.onSuccess { page ->
+                if (kind == CollectionKind.RECENT) {
+                    libraryRepository.recentPlays.collect { recents ->
+                        val songs = recents.map { it.song }
+                        _uiState.value = _uiState.value.copy(
+                            loading = false,
+                            songs = songs,
+                            coverUrl = _uiState.value.coverUrl ?: songs.firstOrNull()?.coverUrl,
+                        )
+                    }
+                } else {
+                    _uiState.value = _uiState.value.copy(
+                        loading = false,
+                        songs = page.items,
+                        nextPage = page.nextPage,
+                        coverUrl = _uiState.value.coverUrl ?: page.items.firstOrNull()?.coverUrl,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(loading = false, error = err.toFriendlyMessage())
+            }
+        }
+    }
+
+    fun loadMore() {
+        val state = _uiState.value
+        val next = state.nextPage ?: return
+        if (state.loadingMore) return
+        viewModelScope.launch {
+            _uiState.value = state.copy(loadingMore = true)
+            runCatching {
+                when (currentKind) {
+                    CollectionKind.PLAYLIST -> browseRepository.playlistSongs(currentId, next, 40)
+                    CollectionKind.ALBUM -> browseRepository.albumSongs(currentId, next, 50)
+                    CollectionKind.CHART -> browseRepository.chartSongs(currentId, next, 50)
+                    CollectionKind.LIKED -> libraryRepository.likedSongs(next, 50)
+                    CollectionKind.NEW_SONGS -> browseRepository.newSongs(next, 50)
+                    else -> app.ondune.music.core.model.Page(emptyList())
+                }
+            }.onSuccess { page ->
+                _uiState.value = _uiState.value.copy(
+                    loadingMore = false,
+                    songs = (_uiState.value.songs + page.items).distinctBy { it.mid },
+                    nextPage = page.nextPage,
+                )
+            }.onFailure {
+                _uiState.value = _uiState.value.copy(loadingMore = false)
+            }
+        }
+    }
+
+    fun toggleCollected(onMessage: (String) -> Unit) {
+        if (currentKind != CollectionKind.PLAYLIST || _uiState.value.isOwned) return
+        val target = !_uiState.value.isCollected
+        _uiState.value = _uiState.value.copy(isCollected = target)
+        viewModelScope.launch {
+            runCatching { libraryRepository.setPlaylistCollected(currentId, target) }
+                .onSuccess { onMessage(if (target) "已收藏该歌单" else "已取消收藏") }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(isCollected = !target)
+                    onMessage(it.toFriendlyMessage())
+                }
+        }
+    }
+
+    fun removeSongFromOwnedPlaylist(song: Song, onMessage: (String) -> Unit) {
+        if (currentKind != CollectionKind.PLAYLIST || !_uiState.value.isOwned) return
+        viewModelScope.launch {
+            runCatching { libraryRepository.removeFromPlaylist(currentId, listOf(song)) }
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(
+                        songs = _uiState.value.songs.filterNot { it.mid == song.mid }
+                    )
+                    onMessage("已从歌单移除「${song.title}」")
+                }
+                .onFailure { onMessage(it.toFriendlyMessage()) }
+        }
+    }
+}
+
+// ---------------- Artist Detail ----------------
+
+data class ArtistUiState(
+    val loading: Boolean = true,
+    val details: ArtistDetails? = null,
+    val error: String? = null,
+)
+
+@HiltViewModel
+class ArtistViewModel @Inject constructor(
+    private val browseRepository: BrowseRepository,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(ArtistUiState())
+    val uiState: StateFlow<ArtistUiState> = _uiState.asStateFlow()
+
+    fun load(mid: String) {
+        viewModelScope.launch {
+            _uiState.value = ArtistUiState(loading = true)
+            runCatching { browseRepository.artist(mid) }
+                .onSuccess { _uiState.value = ArtistUiState(loading = false, details = it) }
+                .onFailure { _uiState.value = ArtistUiState(loading = false, error = it.toFriendlyMessage()) }
+        }
+    }
+}
+
+// ---------------- Downloads ----------------
+
+@HiltViewModel
+class DownloadsViewModel @Inject constructor(
+    private val downloadRepository: DownloadRepository,
+) : ViewModel() {
+    val tasks: StateFlow<List<DownloadTask>> = downloadRepository.tasks.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList(),
+    )
+
+    fun remove(taskId: String) {
+        viewModelScope.launch {
+            runCatching { downloadRepository.remove(taskId) }
+        }
+    }
+}
+
+// ---------------- Auth ----------------
+
+data class AuthUiState(
+    val qrSession: QrLoginSession? = null,
+    val busy: Boolean = false,
+    val statusText: String? = null,
+    val error: String? = null,
+)
+
+@HiltViewModel
+class AuthViewModel @Inject constructor(
+    private val authRepository: AuthRepository,
+) : ViewModel() {
+
+    val authState: StateFlow<AuthState> = authRepository.state
+
+    private val _uiState = MutableStateFlow(AuthUiState())
+    val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
+
+    private var pollJob: Job? = null
+
+    fun startQrLogin(provider: LoginProvider) {
+        cancelActiveQr()
+        viewModelScope.launch {
+            _uiState.value = AuthUiState(busy = true, statusText = "正在获取登录二维码…")
+            runCatching { authRepository.beginQrLogin(provider) }
+                .onSuccess { session ->
+                    _uiState.value = AuthUiState(
+                        qrSession = session,
+                        busy = false,
+                        statusText = statusMessage(session.status),
+                    )
+                    beginPolling(session)
+                }
+                .onFailure { err ->
+                    _uiState.value = AuthUiState(busy = false, error = err.toFriendlyMessage())
+                }
+        }
+    }
+
+    private fun beginPolling(initial: QrLoginSession) {
+        pollJob?.cancel()
+        pollJob = viewModelScope.launch {
+            var current = initial
+            while (isActive) {
+                delay(current.pollIntervalMs.coerceAtLeast(1_500L))
+                val pollResult = runCatching { authRepository.pollQrLogin(current.id) }
+                val updated = pollResult.getOrNull()
+                if (updated == null) {
+                    _uiState.value = _uiState.value.copy(error = pollResult.exceptionOrNull()?.toFriendlyMessage())
+                    break
+                }
+                current = updated
+                _uiState.value = _uiState.value.copy(
+                    qrSession = updated,
+                    statusText = statusMessage(updated.status),
+                    error = null,
+                )
+                if (updated.status == QrLoginStatus.COMPLETED ||
+                    updated.status == QrLoginStatus.EXPIRED ||
+                    updated.status == QrLoginStatus.CANCELLED
+                ) {
+                    if (updated.status == QrLoginStatus.COMPLETED) {
+                        _uiState.value = _uiState.value.copy(qrSession = null, statusText = "登录成功")
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    fun cancelActiveQr() {
+        pollJob?.cancel()
+        pollJob = null
+        val id = _uiState.value.qrSession?.id
+        _uiState.value = _uiState.value.copy(qrSession = null, statusText = null)
+        if (id != null) {
+            viewModelScope.launch { runCatching { authRepository.cancelQrLogin(id) } }
+        }
+    }
+
+    fun importCookie(rawCookie: String, onSuccess: () -> Unit) {
+        if (rawCookie.isBlank()) {
+            _uiState.value = _uiState.value.copy(error = "请先粘贴有效的 QQ 音乐 Cookie")
+            return
+        }
+        cancelActiveQr()
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, statusText = "正在验证凭据…")
+            runCatching { authRepository.importCookie(rawCookie.trim()) }
+                .onSuccess {
+                    _uiState.value = AuthUiState(statusText = "凭据导入成功")
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(busy = false, error = err.toFriendlyMessage(), statusText = null)
+                }
+        }
+    }
+
+    fun refreshSession() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null)
+            runCatching { authRepository.refresh() }
+                .onSuccess { _uiState.value = AuthUiState(statusText = "账号凭据已刷新") }
+                .onFailure { _uiState.value = AuthUiState(error = it.toFriendlyMessage()) }
+        }
+    }
+
+    fun signOut() {
+        cancelActiveQr()
+        viewModelScope.launch {
+            runCatching { authRepository.signOut() }
+            _uiState.value = AuthUiState(statusText = "已退出登录")
+        }
+    }
+
+    private fun statusMessage(status: QrLoginStatus): String = when (status) {
+        QrLoginStatus.WAITING_FOR_SCAN -> "请使用手机扫码登录"
+        QrLoginStatus.WAITING_FOR_CONFIRMATION -> "已扫码，请在手机上点击确认"
+        QrLoginStatus.COMPLETED -> "登录成功"
+        QrLoginStatus.EXPIRED -> "二维码已过期，请重新获取"
+        QrLoginStatus.CANCELLED -> "已取消扫码"
+    }
+
+    override fun onCleared() {
+        cancelActiveQr()
+        super.onCleared()
+    }
+}

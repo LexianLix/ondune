@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Crisp minimalist crescent + acoustic wave emblem centered in 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M56.5,27.5 C40.5,27.5 28.5,39.5 28.5,54 C28.5,68.5 40.5,80.5 56.5,80.5 C64.2,80.5 70.8,77.6 75.5,73.0 C71.0,75.2 65.8,76.3 60.4,76.0 C48.2,75.3 38.8,65.7 38.8,54 C38.8,42.3 48.2,32.7 60.4,32.0 C65.8,31.7 71.0,32.8 75.5,35.0 C70.8,30.4 64.2,27.5 56.5,27.5 Z" />
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M34,54 C40,54 43,45 48.5,45 C54,45 55.5,62 61.5,62 C67.5,62 70,51.5 76,51.5" />
+</vector>

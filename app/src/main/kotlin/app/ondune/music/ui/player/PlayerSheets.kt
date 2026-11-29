@@ -1,0 +1,654 @@
+package app.ondune.music.ui.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.ondune.music.core.model.AudioQuality
+import app.ondune.music.core.model.PlaybackState
+import app.ondune.music.core.model.Playlist
+import app.ondune.music.core.model.Song
+import app.ondune.music.core.player.EqualizerPreset
+import app.ondune.music.ui.graphics.OnduneArtwork
+import app.ondune.music.ui.state.CommentsUiState
+import app.ondune.music.ui.theme.OnduneColors
+import app.ondune.music.ui.theme.applePressable
+import app.ondune.music.ui.theme.artistLine
+import app.ondune.music.ui.theme.detailLabel
+import app.ondune.music.ui.theme.formatDurationMs
+import app.ondune.music.ui.theme.shortLabel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SongActionSheet(
+    song: Song,
+    isLiked: Boolean,
+    ownedPlaylists: List<Playlist>,
+    showRemoveFromPlaylist: Boolean = false,
+    onDismiss: () -> Unit,
+    onPlayNext: () -> Unit,
+    onToggleLike: () -> Unit,
+    onAddToPlaylist: (Playlist) -> Unit,
+    onCreatePlaylistAndAdd: (String) -> Unit,
+    onDownload: (AudioQuality) -> Unit,
+    onOpenComments: () -> Unit,
+    onGoToArtist: ((String) -> Unit)? = null,
+    onGoToAlbum: ((String, String, String?) -> Unit)? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
+) {
+    val palette = OnduneColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showPlaylistPicker by remember { mutableStateOf(false) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var showDownloadPicker by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surface,
+        contentColor = palette.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OnduneArtwork(
+                    url = song.coverUrl,
+                    contentDescription = song.title,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.size(52.dp),
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = song.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = song.artistLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = palette.divider, thickness = 0.5.dp)
+            Spacer(Modifier.height(6.dp))
+
+            when {
+                showPlaylistPicker -> {
+                    Text(
+                        text = "收藏到我的歌单",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.textSecondary,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                    ActionSheetRow(
+                        icon = Icons.Rounded.Add,
+                        label = "新建歌单并加入",
+                        tint = palette.accent,
+                        onClick = { showCreateDialog = true },
+                    )
+                    ownedPlaylists.forEach { playlist ->
+                        ActionSheetRow(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            label = "${playlist.title} (${playlist.trackCount})",
+                            onClick = {
+                                onAddToPlaylist(playlist)
+                                onDismiss()
+                            },
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                showDownloadPicker -> {
+                    Text(
+                        text = "选择离线缓存音质（密文缓存）",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.textSecondary,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                    AudioQuality.entries.forEach { quality ->
+                        val available = quality in song.availableQualities
+                        ActionSheetRow(
+                            icon = Icons.Rounded.Download,
+                            label = quality.detailLabel + if (!available) "（可能受限）" else "",
+                            tint = if (available) palette.textPrimary else palette.textTertiary,
+                            onClick = {
+                                onDownload(quality)
+                                onDismiss()
+                            },
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                else -> {
+                    ActionSheetRow(
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                        label = "下一首播放",
+                        onClick = {
+                            onPlayNext()
+                            onDismiss()
+                        },
+                    )
+                    ActionSheetRow(
+                        icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        label = if (isLiked) "取消喜欢" else "喜欢这首歌",
+                        tint = if (isLiked) palette.accent else palette.textPrimary,
+                        onClick = {
+                            onToggleLike()
+                            onDismiss()
+                        },
+                    )
+                    ActionSheetRow(
+                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        label = "添加到歌单",
+                        onClick = { showPlaylistPicker = true },
+                    )
+                    ActionSheetRow(
+                        icon = Icons.Rounded.Download,
+                        label = "离线缓存",
+                        onClick = { showDownloadPicker = true },
+                    )
+                    ActionSheetRow(
+                        icon = Icons.AutoMirrored.Rounded.Chat,
+                        label = "查看精彩评论",
+                        onClick = {
+                            onDismiss()
+                            onOpenComments()
+                        },
+                    )
+                    val firstArtist = song.artists.firstOrNull()
+                    if (firstArtist != null && onGoToArtist != null) {
+                        ActionSheetRow(
+                            icon = Icons.Rounded.Person,
+                            label = "前往歌手：${firstArtist.name}",
+                            onClick = {
+                                onDismiss()
+                                onGoToArtist(firstArtist.mid)
+                            },
+                        )
+                    }
+                    val album = song.album
+                    if (album != null && onGoToAlbum != null) {
+                        ActionSheetRow(
+                            icon = Icons.Rounded.Album,
+                            label = "前往专辑：${album.title}",
+                            onClick = {
+                                onDismiss()
+                                onGoToAlbum(album.mid, album.title, album.coverUrl ?: song.coverUrl)
+                            },
+                        )
+                    }
+                    if (showRemoveFromPlaylist && onRemoveFromPlaylist != null) {
+                        ActionSheetRow(
+                            icon = Icons.Rounded.DeleteOutline,
+                            label = "从此歌单移除",
+                            tint = Color(0xFFFF453A),
+                            onClick = {
+                                onRemoveFromPlaylist()
+                                onDismiss()
+                            },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+
+    if (showCreateDialog) {
+        var title by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text("新建歌单") },
+            text = {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    placeholder = { Text("输入歌单名称") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (title.isNotBlank()) {
+                            onCreatePlaylistAndAdd(title.trim())
+                            showCreateDialog = false
+                            onDismiss()
+                        }
+                    },
+                ) { Text("创建并加入") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ActionSheetRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color = OnduneColors.current.textPrimary,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .applePressable(pressedScale = 0.98f, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(16.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QualityPickerSheet(
+    currentQuality: AudioQuality,
+    availableQualities: Set<AudioQuality>,
+    onSelect: (AudioQuality) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = OnduneColors.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        contentColor = palette.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = "播放音质",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = palette.textPrimary,
+            )
+            Text(
+                text = "遵循当前账号真实会员权益，切音质自动保留播放进度",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+                modifier = Modifier.padding(top = 2.dp, bottom = 14.dp),
+            )
+            AudioQuality.entries.forEach { quality ->
+                val selected = quality == currentQuality
+                val supported = quality in availableQualities
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) palette.accentSoft else Color.Transparent)
+                        .applePressable(pressedScale = 0.98f, onClick = {
+                            onSelect(quality)
+                            onDismiss()
+                        })
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = quality.shortLabel,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (selected) palette.accent else palette.textPrimary,
+                        )
+                        Text(
+                            text = quality.detailLabel + if (!supported) " · 需账号授权" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                        )
+                    }
+                    if (selected) {
+                        Icon(Icons.Rounded.Check, contentDescription = "已选", tint = palette.accent)
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun AudioFxSheet(
+    playback: PlaybackState,
+    presets: List<EqualizerPreset>,
+    onSelectSpeed: (Float) -> Unit,
+    onSelectSleepTimer: (Long?) -> Unit,
+    onSelectEqualizer: (Int?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = OnduneColors.current
+    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    val timerOptions = listOf(null to "关闭", 15L to "15 分钟", 30L to "30 分钟", 45L to "45 分钟", 60L to "60 分钟")
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        contentColor = palette.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Text(
+                text = "音效与定时",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = palette.textPrimary,
+            )
+
+            // Playback Speed
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("播放倍速", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    speeds.forEach { spd ->
+                        val active = kotlin.math.abs(playback.speed - spd) < 0.01f
+                        SheetOptionChip(
+                            label = "${spd}x",
+                            active = active,
+                            onClick = { onSelectSpeed(spd) },
+                        )
+                    }
+                }
+            }
+
+            // Sleep Timer
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val remain = playback.sleepRemainingMs
+                Text(
+                    text = if (remain != null) "睡眠定时（剩余 ${formatDurationMs(remain)}）" else "睡眠定时",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.textSecondary,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    timerOptions.forEach { (mins, label) ->
+                        val active = (mins == null && remain == null)
+                        SheetOptionChip(
+                            label = label,
+                            active = active,
+                            onClick = { onSelectSleepTimer(mins?.times(60_000L)) },
+                        )
+                    }
+                }
+            }
+
+            // Equalizer
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("系统均衡器预设", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                if (presets.isEmpty()) {
+                    Text(
+                        text = "当前音频设备未暴露系统均衡器预设",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textTertiary,
+                    )
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SheetOptionChip(
+                            label = "原声关闭",
+                            active = playback.equalizerPreset == null,
+                            onClick = { onSelectEqualizer(null) },
+                        )
+                        presets.forEach { preset ->
+                            SheetOptionChip(
+                                label = preset.name,
+                                active = playback.equalizerPreset == preset.id,
+                                onClick = { onSelectEqualizer(preset.id) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun SheetOptionChip(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = OnduneColors.current
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) palette.accent else palette.surfaceElevated)
+            .border(0.5.dp, if (active) palette.accent else palette.glassBorder, RoundedCornerShape(14.dp))
+            .applePressable(pressedScale = 0.94f, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (active) Color.White else palette.textPrimary,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CommentsSheet(
+    song: Song,
+    state: CommentsUiState,
+    onLoadMore: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = OnduneColors.current
+    val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        contentColor = palette.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 320.dp, max = 580.dp)
+                .navigationBarsPadding(),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                Text(
+                    text = "精彩评论",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = palette.textPrimary,
+                )
+                Text(
+                    text = "${song.title} · ${song.artistLine}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = palette.divider, thickness = 0.5.dp)
+
+            when {
+                state.loading -> {
+                    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.4.dp)
+                    }
+                }
+                state.error != null -> {
+                    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                        Text(state.error, color = palette.textSecondary)
+                    }
+                }
+                state.items.isEmpty() -> {
+                    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                        Text("暂无评论", color = palette.textSecondary)
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        items(state.items, key = { it.id }) { comment ->
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                OnduneArtwork(
+                                    url = comment.author.avatarUrl,
+                                    contentDescription = comment.author.name,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(36.dp),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = comment.author.name,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = palette.textSecondary,
+                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ThumbUpOffAlt,
+                                                contentDescription = null,
+                                                tint = palette.textTertiary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = comment.likeCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.textTertiary,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = comment.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textPrimary,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = dateFormat.format(Date(comment.publishedAtMs)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textTertiary,
+                                    )
+                                }
+                            }
+                        }
+                        if (state.nextPage != null) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (state.loadingMore) {
+                                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        TextButton(onClick = onLoadMore) {
+                                            Text("加载更多评论", color = palette.accent)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

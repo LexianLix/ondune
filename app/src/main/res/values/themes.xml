@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Ondune" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#09090D</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">#09090D</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_aurora</item>
+    </style>
+</resources>

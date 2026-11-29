@@ -1,0 +1,488 @@
+package app.ondune.music.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.ondune.music.core.model.SearchType
+import app.ondune.music.core.model.Song
+import app.ondune.music.ui.graphics.OnduneArtwork
+import app.ondune.music.ui.graphics.SongListRow
+import app.ondune.music.ui.state.CollectionKind
+import app.ondune.music.ui.state.SearchViewModel
+import app.ondune.music.ui.theme.OnduneColors
+import app.ondune.music.ui.theme.applePressable
+import app.ondune.music.ui.theme.artistLine
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SearchScreen(
+    viewModel: SearchViewModel,
+    currentSongMid: String?,
+    isPlaying: Boolean,
+    bottomPadding: Dp,
+    onPlayQueue: (List<Song>, Int) -> Unit,
+    onSongMore: (Song) -> Unit,
+    onOpenCollection: (CollectionKind, String, String, String, String?, Boolean, Boolean) -> Unit,
+    onOpenArtist: (String) -> Unit,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val palette = OnduneColors.current
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background)
+            .statusBarsPadding(),
+    ) {
+        Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 12.dp)) {
+            Text(
+                text = "SEARCH",
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.accent,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "搜索",
+                style = MaterialTheme.typography.displaySmall,
+                color = palette.textPrimary,
+            )
+            Spacer(Modifier.height(14.dp))
+
+            // Apple Music Rounded Pill Search Field
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(palette.surfaceElevated)
+                    .border(0.6.dp, palette.glassBorder, RoundedCornerShape(15.dp))
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (state.query.isEmpty()) {
+                        Text(
+                            text = "艺人、歌曲、专辑、歌单或歌词",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = state.query,
+                        onValueChange = viewModel::onQueryChanged,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.textPrimary),
+                        cursorBrush = SolidColor(palette.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = {
+                            keyboard?.hide()
+                            viewModel.submitSearch()
+                        }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (state.query.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(palette.textTertiary.copy(alpha = 0.25f))
+                            .applePressable { viewModel.clearQuery() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "清空", tint = palette.textPrimary, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+        }
+
+        // Segmented Tabs when results or submitted query exist
+        if (state.submittedQuery.isNotBlank()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 10.dp),
+            ) {
+                items(SearchType.entries) { type ->
+                    val active = type == state.activeType
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (active) palette.accent else palette.surfaceElevated)
+                            .applePressable(pressedScale = 0.94f) {
+                                keyboard?.hide()
+                                viewModel.selectType(type)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = type.label(),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) Color.White else palette.textSecondary,
+                        )
+                    }
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(bottom = bottomPadding),
+        ) {
+            when {
+                // Live Suggestions
+                state.suggestions.isNotEmpty() && state.submittedQuery != state.query -> {
+                    items(state.suggestions) { suggestion ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .applePressable(pressedScale = 0.985f) {
+                                    keyboard?.hide()
+                                    viewModel.submitSearch(suggestion.text, suggestion.type ?: state.activeType)
+                                }
+                                .padding(horizontal = 20.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textTertiary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = suggestion.text,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                // Hot Keywords (Empty State)
+                state.submittedQuery.isBlank() -> {
+                    if (state.hotKeywords.isNotEmpty()) {
+                        item {
+                            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = "热门搜索",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = palette.textPrimary,
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    state.hotKeywords.forEach { hot ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(palette.surface)
+                                                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
+                                                .applePressable(pressedScale = 0.94f) {
+                                                    keyboard?.hide()
+                                                    viewModel.submitSearch(hot.text, hot.type ?: SearchType.SONG)
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        ) {
+                                            Text(
+                                                text = hot.text,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = palette.textPrimary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                state.searching -> {
+                    item {
+                        Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = palette.accent, strokeWidth = 2.4.dp)
+                        }
+                    }
+                }
+
+                state.error != null -> {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            Text(state.error.orEmpty(), color = palette.textSecondary)
+                        }
+                    }
+                }
+
+                else -> {
+                    val result = state.result
+                    if (result != null) {
+                        when (result.type) {
+                            SearchType.SONG -> {
+                                if (result.songs.isEmpty()) {
+                                    item { EmptySearchHint() }
+                                } else {
+                                    itemsIndexed(result.songs, key = { idx, s -> "${s.mid}_$idx" }) { idx, song ->
+                                        SongListRow(
+                                            song = song,
+                                            isCurrent = song.mid == currentSongMid,
+                                            isPlaying = isPlaying,
+                                            onClick = { onPlayQueue(result.songs, idx) },
+                                            onMoreClick = { onSongMore(song) },
+                                        )
+                                    }
+                                }
+                            }
+
+                            SearchType.ALBUM -> {
+                                if (result.albums.isEmpty()) {
+                                    item { EmptySearchHint() }
+                                } else {
+                                    items(result.albums, key = { it.mid }) { album ->
+                                        SearchEntityRow(
+                                            title = album.title,
+                                            subtitle = album.artists.joinToString(" / ") { it.name }.ifBlank { "专辑" },
+                                            coverUrl = album.coverUrl,
+                                            isCircle = false,
+                                            onClick = {
+                                                onOpenCollection(
+                                                    CollectionKind.ALBUM,
+                                                    album.mid,
+                                                    album.title,
+                                                    album.artists.joinToString(" / ") { it.name },
+                                                    album.coverUrl,
+                                                    false,
+                                                    false,
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            SearchType.ARTIST -> {
+                                if (result.artists.isEmpty()) {
+                                    item { EmptySearchHint() }
+                                } else {
+                                    items(result.artists, key = { it.mid }) { artist ->
+                                        SearchEntityRow(
+                                            title = artist.name,
+                                            subtitle = "艺人",
+                                            coverUrl = artist.coverUrl,
+                                            isCircle = true,
+                                            onClick = { onOpenArtist(artist.mid) },
+                                        )
+                                    }
+                                }
+                            }
+
+                            SearchType.PLAYLIST -> {
+                                if (result.playlists.isEmpty()) {
+                                    item { EmptySearchHint() }
+                                } else {
+                                    items(result.playlists, key = { it.id }) { pl ->
+                                        SearchEntityRow(
+                                            title = pl.title,
+                                            subtitle = pl.description.ifBlank { "${pl.trackCount} 首曲目" },
+                                            coverUrl = pl.coverUrl,
+                                            isCircle = false,
+                                            onClick = {
+                                                onOpenCollection(
+                                                    CollectionKind.PLAYLIST,
+                                                    pl.id,
+                                                    pl.title,
+                                                    pl.description,
+                                                    pl.coverUrl,
+                                                    pl.isOwned,
+                                                    pl.isCollected,
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            SearchType.LYRIC -> {
+                                if (result.lyricHits.isEmpty()) {
+                                    item { EmptySearchHint() }
+                                } else {
+                                    itemsIndexed(result.lyricHits, key = { idx, hit -> "${hit.song.mid}_$idx" }) { idx, hit ->
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(palette.surface)
+                                                .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
+                                                .applePressable(pressedScale = 0.98f) {
+                                                    onPlayQueue(result.lyricHits.map { it.song }, idx)
+                                                }
+                                                .padding(14.dp),
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                OnduneArtwork(
+                                                    url = hit.song.coverUrl,
+                                                    contentDescription = hit.song.title,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.size(40.dp),
+                                                )
+                                                Spacer(Modifier.width(12.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = hit.song.title,
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = palette.textPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = hit.song.artistLine,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = palette.textSecondary,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(8.dp))
+                                            Text(
+                                                text = hit.excerpt,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = palette.textSecondary,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (result.nextPage != null) {
+                            item {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                    if (state.loadingMore) {
+                                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        TextButton(onClick = viewModel::loadMore) {
+                                            Text("加载更多结果", color = palette.accent)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchEntityRow(
+    title: String,
+    subtitle: String,
+    coverUrl: String?,
+    isCircle: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = OnduneColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .applePressable(pressedScale = 0.985f, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OnduneArtwork(
+            url = coverUrl,
+            contentDescription = title,
+            shape = if (isCircle) CircleShape else RoundedCornerShape(10.dp),
+            modifier = Modifier.size(52.dp),
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptySearchHint() {
+    Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
+        Text("未找到相关结果", style = MaterialTheme.typography.bodyMedium, color = OnduneColors.current.textSecondary)
+    }
+}
+
+private fun SearchType.label(): String = when (this) {
+    SearchType.SONG -> "单曲"
+    SearchType.ALBUM -> "专辑"
+    SearchType.ARTIST -> "歌手"
+    SearchType.PLAYLIST -> "歌单"
+    SearchType.LYRIC -> "歌词"
+}
