@@ -39,11 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +81,7 @@ fun FloatingMiniPlayer(
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
+    onCoverBoundsChanged: (Rect) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val song = playback.song ?: return
@@ -88,8 +92,8 @@ fun FloatingMiniPlayer(
 
     val swipeOffset = remember { Animatable(0f) }
     var rawDragPx by remember { mutableFloatStateOf(0f) }
-    val thresholdPx = with(density) { 64.dp.toPx() }
-    val peakPx = with(density) { 44.dp.toPx() }
+    val thresholdPx = with(density) { 48.dp.toPx() }
+    val peakPx = with(density) { 38.dp.toPx() }
     val shape = RoundedCornerShape(24.dp)
 
     LiquidGlassSurface(
@@ -161,7 +165,13 @@ fun FloatingMiniPlayer(
                     .padding(start = 8.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(modifier = Modifier.size(44.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .onGloballyPositioned { coords ->
+                            onCoverBoundsChanged(coords.boundsInRoot())
+                        },
+                ) {
                     OnduneArtwork(
                         url = song.coverUrl,
                         contentDescription = song.title,

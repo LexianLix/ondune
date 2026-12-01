@@ -6,11 +6,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import app.ondune.music.overlay.DesktopLyricsOverlayManager
 import app.ondune.music.ui.OnduneApp
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @Inject
+    lateinit var desktopLyricsOverlay: DesktopLyricsOverlayManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -29,5 +34,15 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        desktopLyricsOverlay.setAppForeground(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        desktopLyricsOverlay.setAppForeground(false)
     }
 }

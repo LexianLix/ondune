@@ -11,6 +11,7 @@ data class EqualizerPreset(val id: Int, val name: String)
 interface PlayerController {
     val state: StateFlow<PlaybackState>
     val positionMs: StateFlow<Long>
+    val dspTelemetry: StateFlow<DspTelemetry>
     suspend fun playQueue(songs: List<Song>, startIndex: Int = 0, resume: Boolean = true)
     suspend fun play()
     suspend fun pause()
@@ -27,5 +28,6 @@ interface PlayerController {
     suspend fun setSpeed(speed: Float)
     suspend fun equalizerPresets(): List<EqualizerPreset>
     suspend fun setEqualizerPreset(id: Int?)
+    suspend fun setLoudnessLeveling(enabled: Boolean)
     suspend fun setSleepTimer(durationMs: Long?)
 }

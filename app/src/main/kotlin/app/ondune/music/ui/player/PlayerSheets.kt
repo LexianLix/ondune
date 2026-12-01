@@ -42,6 +42,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -62,6 +64,7 @@ import app.ondune.music.core.model.AudioQuality
 import app.ondune.music.core.model.PlaybackState
 import app.ondune.music.core.model.Playlist
 import app.ondune.music.core.model.Song
+import app.ondune.music.core.player.DspTelemetry
 import app.ondune.music.core.player.EqualizerPreset
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.state.CommentsUiState
@@ -399,9 +402,11 @@ fun QualityPickerSheet(
 fun AudioFxSheet(
     playback: PlaybackState,
     presets: List<EqualizerPreset>,
+    dspTelemetry: DspTelemetry,
     onSelectSpeed: (Float) -> Unit,
     onSelectSleepTimer: (Long?) -> Unit,
     onSelectEqualizer: (Int?) -> Unit,
+    onToggleLoudnessLeveling: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = OnduneColors.current
@@ -421,11 +426,85 @@ fun AudioFxSheet(
                 .padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Text(
-                text = "音效与定时",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = palette.textPrimary,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "32-bit DSP 音效与定时",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        text = if (dspTelemetry.bitPerfectPassthrough) {
+                            "Bit-Perfect 原声直通 · 零失真"
+                        } else {
+                            "35ms 零爆音切档 · -0.3dBFS 透明软限幅"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                }
+            }
+
+            // Smart LUFS Volume Leveling (ITU-R BS.1770-4)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.surfaceElevated)
+                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "智能响度均衡 (LUFS -14 dB)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        text = if (dspTelemetry.loudnessLeveling) {
+                            val gainSign = if (dspTelemetry.appliedGainDb >= 0f) "+" else ""
+                            "实时 ${String.format(Locale.US, "%.1f", dspTelemetry.measuredLufs)} LUFS · 补偿 $gainSign${String.format(Locale.US, "%.1f", dspTelemetry.appliedGainDb)} dB"
+                        } else {
+                            "自动平衡不同曲目音量落差，切歌不刺耳"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (dspTelemetry.loudnessLeveling) palette.accent else palette.textSecondary,
+                    )
+                }
+                Switch(
+                    checked = dspTelemetry.loudnessLeveling,
+                    onCheckedChange = onToggleLoudnessLeveling,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = palette.accent,
+                    ),
+                )
+            }
+
+            // 32-bit Native DSP Equalizer Presets
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("原生 DSP 均衡器预设", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SheetOptionChip(
+                        label = "原声直通",
+                        active = playback.equalizerPreset == null,
+                        onClick = { onSelectEqualizer(null) },
+                    )
+                    presets.forEach { preset ->
+                        SheetOptionChip(
+                            label = preset.name,
+                            active = playback.equalizerPreset == preset.id,
+                            onClick = { onSelectEqualizer(preset.id) },
+                        )
+                    }
+                }
+            }
 
             // Playback Speed
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -458,33 +537,6 @@ fun AudioFxSheet(
                             active = active,
                             onClick = { onSelectSleepTimer(mins?.times(60_000L)) },
                         )
-                    }
-                }
-            }
-
-            // Equalizer
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("系统均衡器预设", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
-                if (presets.isEmpty()) {
-                    Text(
-                        text = "当前音频设备未暴露系统均衡器预设",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textTertiary,
-                    )
-                } else {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SheetOptionChip(
-                            label = "原声关闭",
-                            active = playback.equalizerPreset == null,
-                            onClick = { onSelectEqualizer(null) },
-                        )
-                        presets.forEach { preset ->
-                            SheetOptionChip(
-                                label = preset.name,
-                                active = playback.equalizerPreset == preset.id,
-                                onClick = { onSelectEqualizer(preset.id) },
-                            )
-                        }
                     }
                 }
             }

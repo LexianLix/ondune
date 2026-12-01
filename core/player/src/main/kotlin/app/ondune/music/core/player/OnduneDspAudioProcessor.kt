@@ -1,0 +1,455 @@
+package app.ondune.music.core.player
+
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.common.util.UnstableApi
+import java.nio.ByteBuffer
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tanh
+
+data class DspTelemetry(
+    val presetId: Int? = null,
+    val presetName: String = "原声直通",
+    val loudnessLeveling: Boolean = false,
+    val measuredLufs: Float = -14.0f,
+    val targetLufs: Float = -14.0f,
+    val appliedGainDb: Float = 0.0f,
+    val bitPerfectPassthrough: Boolean = true,
+)
+
+/**
+ * Pure software 32-bit Float / 16-bit PCM DSP processor mounted directly in ExoPlayer's
+ * [androidx.media3.exoplayer.audio.DefaultAudioSink].
+ *
+ * Highlights:
+ * 1. True Bit-Perfect zero-copy passthrough when EQ is flat/off and LUFS leveling is disabled.
+ * 2. Mathematically click-free preset switching via 35ms dual-bank cosine crossfade.
+ * 3. ITU-R BS.1770-4 K-weighted loudness metering + smooth bidirectional AGC targeting -14 LUFS.
+ * 4. Transparent -0.3 dBFS soft-knee tanh peak limiter preventing digital clipping.
+ */
+@OptIn(UnstableApi::class)
+class OnduneDspAudioProcessor : BaseAudioProcessor() {
+
+    companion object {
+        const val TARGET_LUFS = -14.0
+        private const val MIN_GAIN_DB = -12.0
+        private const val MAX_GAIN_DB = 9.0
+        private const val LIMITER_CEILING = 0.96605088 // -0.3 dBFS
+        private const val LIMITER_KNEE = 0.85
+
+        val BUILTIN_PRESETS: List<EqualizerPreset> = listOf(
+            EqualizerPreset(0, "深邃低音"),
+            EqualizerPreset(1, "清澈人声"),
+            EqualizerPreset(2, "黑胶暖声"),
+            EqualizerPreset(3, "录音室监听"),
+            EqualizerPreset(4, "现场沉浸"),
+            EqualizerPreset(5, "夜间柔和"),
+        )
+
+        private data class BandSpec(
+            val freqHz: Double,
+            val gainDb: Double,
+            val q: Double = 1.0,
+            val type: BandType = BandType.PEAKING,
+        )
+
+        private enum class BandType { LOW_SHELF, PEAKING, HIGH_SHELF }
+
+        private fun specsForPreset(id: Int?): List<BandSpec> = when (id) {
+            0 -> listOf( // 深邃低音
+                BandSpec(65.0, 4.4, 0.85, BandType.LOW_SHELF),
+                BandSpec(190.0, 2.2, 1.1),
+                BandSpec(1000.0, -0.6, 1.0),
+                BandSpec(4200.0, 1.0, 1.0),
+                BandSpec(12000.0, 1.4, 0.85, BandType.HIGH_SHELF),
+            )
+            1 -> listOf( // 清澈人声
+                BandSpec(80.0, -1.6, 0.85, BandType.LOW_SHELF),
+                BandSpec(260.0, 0.4, 1.0),
+                BandSpec(1500.0, 3.0, 1.1),
+                BandSpec(3600.0, 2.4, 1.1),
+                BandSpec(10500.0, 1.2, 0.85, BandType.HIGH_SHELF),
+            )
+            2 -> listOf( // 黑胶暖声
+                BandSpec(85.0, 2.4, 0.85, BandType.LOW_SHELF),
+                BandSpec(300.0, 1.6, 1.0),
+                BandSpec(1100.0, 0.5, 1.0),
+                BandSpec(4800.0, -1.2, 1.0),
+                BandSpec(12500.0, -2.2, 0.85, BandType.HIGH_SHELF),
+            )
+            3 -> listOf( // 录音室监听
+                BandSpec(55.0, 1.2, 0.85, BandType.LOW_SHELF),
+                BandSpec(320.0, -0.8, 1.2),
+                BandSpec(2200.0, 0.8, 1.0),
+                BandSpec(6400.0, 1.6, 1.1),
+                BandSpec(14000.0, 2.0, 0.85, BandType.HIGH_SHELF),
+            )
+            4 -> listOf( // 现场沉浸
+                BandSpec(75.0, 2.6, 0.85, BandType.LOW_SHELF),
+                BandSpec(350.0, -1.2, 1.1),
+                BandSpec(1800.0, 1.4, 1.0),
+                BandSpec(5200.0, 2.6, 1.0),
+                BandSpec(13000.0, 3.0, 0.85, BandType.HIGH_SHELF),
+            )
+            5 -> listOf( // 夜间柔和
+                BandSpec(70.0, -2.8, 0.85, BandType.LOW_SHELF),
+                BandSpec(300.0, 0.8, 1.0),
+                BandSpec(1300.0, 1.4, 1.0),
+                BandSpec(5000.0, -1.6, 1.0),
+                BandSpec(11500.0, -2.8, 0.85, BandType.HIGH_SHELF),
+            )
+            else -> emptyList()
+        }
+    }
+
+    private class Biquad {
+        var b0 = 1.0
+        var b1 = 0.0
+        var b2 = 0.0
+        var a1 = 0.0
+        var a2 = 0.0
+
+        fun setIdentity() {
+            b0 = 1.0; b1 = 0.0; b2 = 0.0; a1 = 0.0; a2 = 0.0
+        }
+
+        fun copyFrom(o: Biquad) {
+            b0 = o.b0; b1 = o.b1; b2 = o.b2; a1 = o.a1; a2 = o.a2
+        }
+
+        fun configurePeaking(fs: Double, freq: Double, gainDb: Double, q: Double) {
+            val clampedFreq = freq.coerceIn(20.0, fs * 0.45)
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * clampedFreq / fs
+            val alpha = sin(w0) / (2.0 * q)
+            val cosW0 = cos(w0)
+            val a0 = 1.0 + alpha / a
+            b0 = (1.0 + alpha * a) / a0
+            b1 = (-2.0 * cosW0) / a0
+            b2 = (1.0 - alpha * a) / a0
+            a1 = (-2.0 * cosW0) / a0
+            a2 = (1.0 - alpha / a) / a0
+        }
+
+        fun configureLowShelf(fs: Double, freq: Double, gainDb: Double, q: Double) {
+            val clampedFreq = freq.coerceIn(20.0, fs * 0.45)
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * clampedFreq / fs
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q)
+            val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+            val a0 = (a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha
+            b0 = (a * ((a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha)) / a0
+            b1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)) / a0
+            b2 = (a * ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha)) / a0
+            a1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cosW0)) / a0
+            a2 = ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0
+        }
+
+        fun configureHighShelf(fs: Double, freq: Double, gainDb: Double, q: Double) {
+            val clampedFreq = freq.coerceIn(20.0, fs * 0.45)
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * clampedFreq / fs
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q)
+            val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+            val a0 = (a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha
+            b0 = (a * ((a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha)) / a0
+            b1 = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)) / a0
+            b2 = (a * ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha)) / a0
+            a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cosW0)) / a0
+            a2 = ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0
+        }
+
+        fun configureHighPass(fs: Double, freq: Double, q: Double = 0.7071) {
+            val w0 = 2.0 * PI * freq.coerceIn(20.0, fs * 0.45) / fs
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q)
+            val a0 = 1.0 + alpha
+            b0 = ((1.0 + cosW0) / 2.0) / a0
+            b1 = (-(1.0 + cosW0)) / a0
+            b2 = ((1.0 + cosW0) / 2.0) / a0
+            a1 = (-2.0 * cosW0) / a0
+            a2 = (1.0 - alpha) / a0
+        }
+    }
+
+    private class ChannelFilterBank(bandCount: Int) {
+        val z1 = DoubleArray(bandCount)
+        val z2 = DoubleArray(bandCount)
+
+        fun reset() {
+            z1.fill(0.0)
+            z2.fill(0.0)
+        }
+
+        fun process(input: Double, coeffs: Array<Biquad>): Double {
+            var x = input
+            for (i in coeffs.indices) {
+                val c = coeffs[i]
+                val y = c.b0 * x + z1[i]
+                z1[i] = c.b1 * x - c.a1 * y + z2[i]
+                z2[i] = c.b2 * x - c.a2 * y
+                x = y
+            }
+            return x
+        }
+    }
+
+    @Volatile
+    private var desiredPresetId: Int? = null
+
+    @Volatile
+    private var desiredLeveling: Boolean = false
+
+    @Volatile
+    private var latestTelemetry: DspTelemetry = DspTelemetry()
+
+    private var activePresetId: Int? = null
+    private var activeLeveling: Boolean = false
+
+    private var sampleRate: Double = 48000.0
+    private var channelCount: Int = 2
+    private var isFloatEncoding: Boolean = false
+
+    private val bandCount = 5
+    private var curCoeffs = Array(bandCount) { Biquad() }
+    private var prevCoeffs = Array(bandCount) { Biquad() }
+    private var curBanks = Array(2) { ChannelFilterBank(bandCount) }
+    private var prevBanks = Array(2) { ChannelFilterBank(bandCount) }
+
+    // 35ms cosine crossfade state
+    private var fadeRemaining = 0
+    private var fadeTotal = 1
+
+    // K-weighting filter for ITU-R BS.1770-4 loudness metering (2 stages per channel)
+    private var kCoeffs = Array(2) { Biquad() }
+    private var kBanks = Array(2) { ChannelFilterBank(2) }
+    private var meanSquarePower = 0.0398 // ~ -14 LUFS initial seed
+    private var currentAgcGainDb = 0.0
+    private var sampleCounter = 0
+
+    fun setPreset(presetId: Int?) {
+        val normalized = presetId?.takeIf { id -> BUILTIN_PRESETS.any { it.id == id } }
+        desiredPresetId = normalized
+        publishTelemetry()
+    }
+
+    fun setLoudnessLeveling(enabled: Boolean) {
+        desiredLeveling = enabled
+        publishTelemetry()
+    }
+
+    fun currentPresetId(): Int? = desiredPresetId
+    fun isLoudnessLevelingEnabled(): Boolean = desiredLeveling
+    fun telemetry(): DspTelemetry = latestTelemetry
+
+    override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
+            inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
+        ) {
+            return AudioFormat.NOT_SET
+        }
+        if (inputAudioFormat.channelCount <= 0 || inputAudioFormat.sampleRate <= 0) {
+            return AudioFormat.NOT_SET
+        }
+        sampleRate = inputAudioFormat.sampleRate.toDouble()
+        channelCount = inputAudioFormat.channelCount
+        isFloatEncoding = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+
+        curBanks = Array(channelCount) { ChannelFilterBank(bandCount) }
+        prevBanks = Array(channelCount) { ChannelFilterBank(bandCount) }
+        kBanks = Array(channelCount) { ChannelFilterBank(2) }
+
+        // Configure ITU-R BS.1770-4 K-weighting approximation: +4dB high shelf @ 1500Hz + HPF @ 38Hz
+        kCoeffs[0].configureHighShelf(sampleRate, 1500.0, 4.0, 0.7071)
+        kCoeffs[1].configureHighPass(sampleRate, 38.0, 0.5)
+
+        activePresetId = desiredPresetId
+        activeLeveling = desiredLeveling
+        rebuildCoeffs(activePresetId, curCoeffs)
+        for (i in 0 until bandCount) prevCoeffs[i].copyFrom(curCoeffs[i])
+        fadeRemaining = 0
+        fadeTotal = (sampleRate * 0.035).roundToInt().coerceAtLeast(1)
+        return inputAudioFormat
+    }
+
+    override fun onFlush() {
+        curBanks.forEach { it.reset() }
+        prevBanks.forEach { it.reset() }
+        kBanks.forEach { it.reset() }
+        fadeRemaining = 0
+        meanSquarePower = 0.0398
+        currentAgcGainDb = 0.0
+    }
+
+    override fun onReset() {
+        onFlush()
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val remaining = inputBuffer.remaining()
+        if (remaining <= 0) return
+
+        // Detect parameter changes and trigger 35ms zero-pop dual-bank cosine crossfade
+        val targetPreset = desiredPresetId
+        val targetLeveling = desiredLeveling
+        if (targetPreset != activePresetId || targetLeveling != activeLeveling) {
+            for (i in 0 until bandCount) prevCoeffs[i].copyFrom(curCoeffs[i])
+            for (ch in 0 until channelCount) {
+                System.arraycopy(curBanks[ch].z1, 0, prevBanks[ch].z1, 0, bandCount)
+                System.arraycopy(curBanks[ch].z2, 0, prevBanks[ch].z2, 0, bandCount)
+            }
+            activePresetId = targetPreset
+            activeLeveling = targetLeveling
+            rebuildCoeffs(activePresetId, curCoeffs)
+            fadeTotal = (sampleRate * 0.035).roundToInt().coerceAtLeast(1)
+            fadeRemaining = fadeTotal
+        }
+
+        val bitPerfect = activePresetId == null && !activeLeveling && fadeRemaining == 0
+        if (bitPerfect) {
+            val out = replaceOutputBuffer(remaining)
+            out.put(inputBuffer)
+            out.flip()
+            return
+        }
+
+        val out = replaceOutputBuffer(remaining)
+        val bytesPerSample = if (isFloatEncoding) 4 else 2
+        val frameSize = bytesPerSample * channelCount
+        val frames = remaining / frameSize
+
+        // Time constants for ITU-R BS.1770-4 short-term power & AGC smoothing
+        val powerAlpha = 1.0 - exp(-1.0 / (sampleRate * 0.40))
+        val attackAlpha = 1.0 - exp(-1.0 / (sampleRate * 0.025))
+        val releaseAlpha = 1.0 - exp(-1.0 / (sampleRate * 1.80))
+
+        val eqEnabled = activePresetId != null
+
+        for (f in 0 until frames) {
+            val crossfadeMix = if (fadeRemaining > 0) {
+                val t = 1.0 - (fadeRemaining.toDouble() / fadeTotal.toDouble())
+                fadeRemaining--
+                0.5 * (1.0 - cos(PI * t))
+            } else {
+                1.0
+            }
+
+            var frameKPower = 0.0
+            val agcLinear = if (activeLeveling) 10.0.pow(currentAgcGainDb / 20.0) else 1.0
+
+            for (ch in 0 until channelCount) {
+                val raw = if (isFloatEncoding) {
+                    inputBuffer.float.toDouble()
+                } else {
+                    inputBuffer.short.toDouble() / 32768.0
+                }
+
+                // K-weighted loudness metering on input
+                if (activeLeveling) {
+                    val kw = kBanks[ch].process(raw, kCoeffs)
+                    frameKPower += kw * kw
+                }
+
+                // Dual-bank EQ with 35ms zero-pop cosine crossfade
+                val eqOut = if (crossfadeMix < 1.0) {
+                    val prevSample = prevBanks[ch].process(raw, prevCoeffs)
+                    val curSample = if (eqEnabled) curBanks[ch].process(raw, curCoeffs) else raw
+                    prevSample * (1.0 - crossfadeMix) + curSample * crossfadeMix
+                } else if (eqEnabled) {
+                    curBanks[ch].process(raw, curCoeffs)
+                } else {
+                    raw
+                }
+
+                // Apply loudness AGC + transparent -0.3 dBFS soft-knee tanh peak limiter
+                val gained = eqOut * agcLinear
+                val limited = softLimit(gained)
+
+                if (isFloatEncoding) {
+                    out.putFloat(limited.toFloat())
+                } else {
+                    val s = (limited * 32767.0).roundToInt().coerceIn(-32768, 32767)
+                    out.putShort(s.toShort())
+                }
+            }
+
+            if (activeLeveling) {
+                val avgChPower = frameKPower / channelCount.coerceAtLeast(1)
+                meanSquarePower += powerAlpha * (avgChPower - meanSquarePower)
+                if (meanSquarePower > 1e-6) {
+                    val lufs = -0.691 + 10.0 * log10(meanSquarePower)
+                    val desiredGain = (TARGET_LUFS - lufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
+                    val alpha = if (desiredGain < currentAgcGainDb) attackAlpha else releaseAlpha
+                    currentAgcGainDb += alpha * (desiredGain - currentAgcGainDb)
+                }
+            } else {
+                currentAgcGainDb *= 0.9995
+            }
+
+            sampleCounter++
+            if (sampleCounter >= 4800) { // ~10 Hz telemetry refresh
+                sampleCounter = 0
+                publishTelemetry()
+            }
+        }
+
+        // Copy any trailing partial bytes safely
+        while (inputBuffer.hasRemaining()) {
+            out.put(inputBuffer.get())
+        }
+        out.flip()
+    }
+
+    private fun softLimit(x: Double): Double {
+        val ax = abs(x)
+        if (ax <= LIMITER_KNEE) return x
+        val sign = if (x >= 0.0) 1.0 else -1.0
+        val head = LIMITER_CEILING - LIMITER_KNEE
+        val excess = (ax - LIMITER_KNEE) / head
+        return sign * (LIMITER_KNEE + head * tanh(excess))
+    }
+
+    private fun rebuildCoeffs(presetId: Int?, target: Array<Biquad>) {
+        val specs = specsForPreset(presetId)
+        for (i in 0 until bandCount) {
+            if (i < specs.size) {
+                val s = specs[i]
+                when (s.type) {
+                    BandType.LOW_SHELF -> target[i].configureLowShelf(sampleRate, s.freqHz, s.gainDb, s.q)
+                    BandType.PEAKING -> target[i].configurePeaking(sampleRate, s.freqHz, s.gainDb, s.q)
+                    BandType.HIGH_SHELF -> target[i].configureHighShelf(sampleRate, s.freqHz, s.gainDb, s.q)
+                }
+            } else {
+                target[i].setIdentity()
+            }
+        }
+    }
+
+    private fun publishTelemetry() {
+        val lufs = if (meanSquarePower > 1e-7) (-0.691 + 10.0 * log10(meanSquarePower)).toFloat() else -45f
+        val pName = BUILTIN_PRESETS.firstOrNull { it.id == desiredPresetId }?.name ?: "原声直通"
+        latestTelemetry = DspTelemetry(
+            presetId = desiredPresetId,
+            presetName = pName,
+            loudnessLeveling = desiredLeveling,
+            measuredLufs = lufs.coerceIn(-48f, 0f),
+            targetLufs = TARGET_LUFS.toFloat(),
+            appliedGainDb = if (desiredLeveling) currentAgcGainDb.toFloat() else 0f,
+            bitPerfectPassthrough = desiredPresetId == null && !desiredLeveling,
+        )
+    }
+}

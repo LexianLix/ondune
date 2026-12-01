@@ -4,17 +4,20 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import app.ondune.music.CrashReporter
+import app.ondune.music.core.player.DspTelemetry
+import app.ondune.music.ui.theme.DesktopLyricsStyle
 import app.ondune.music.ui.theme.LyricAlignMode
 import app.ondune.music.ui.theme.LyricFontScale
-import app.ondune.music.ui.theme.PlayerStyle
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
@@ -518,23 +521,32 @@ fun SettingsScreen(
     authState: AuthState,
     userSettings: UserSettings,
     uiPrefs: UiPreferencesState,
+    dspTelemetry: DspTelemetry,
     bottomPadding: Dp,
     onBack: () -> Unit,
     onOpenAccount: () -> Unit,
     onMessage: (String) -> Unit,
     onSetPreferredQuality: (AudioQuality) -> Unit,
     onSetRememberPlayback: (Boolean) -> Unit,
+    onToggleLoudnessLeveling: (Boolean) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetMotionQuality: (MotionQuality) -> Unit,
-    onSetPlayerStyle: (PlayerStyle) -> Unit,
     onSetLyricAlign: (LyricAlignMode) -> Unit,
     onSetLyricFontScale: (LyricFontScale) -> Unit,
     onSetIconStyle: (AppIconStyle) -> Unit,
+    onSetDesktopLyricsEnabled: (Boolean) -> Unit,
+    onSetDesktopLyricsLocked: (Boolean) -> Unit,
+    onSetDesktopLyricsDualLine: (Boolean) -> Unit,
+    onSetDesktopLyricsShowInApp: (Boolean) -> Unit,
+    onSetDesktopLyricsStyle: (DesktopLyricsStyle) -> Unit,
+    onSetDesktopLyricsFontSp: (Float) -> Unit,
+    onPreviewDesktopLyrics: () -> Unit,
 ) {
     val palette = OnduneColors.current
     val context = LocalContext.current
     var showCrashDialog by remember { mutableStateOf(false) }
     var lastCrashText by remember { mutableStateOf(CrashReporter.readLastCrash(context)) }
+    val hasOverlayPermission = Settings.canDrawOverlays(context)
 
     LazyColumn(
         modifier = Modifier
@@ -660,6 +672,172 @@ fun SettingsScreen(
                         colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
                     )
                 }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SettingsRowHeader(
+                        icon = Icons.Rounded.GraphicEq,
+                        iconBg = Color(0xFF6366F1),
+                        title = "32-bit DSP 智能响度均衡",
+                        subtitle = if (dspTelemetry.loudnessLeveling) {
+                            "ITU-R BS.1770-4 (-14 LUFS) · 透明软限幅防削波"
+                        } else {
+                            "自动平衡曲目音量落差（关闭时平直原声 Bit-Perfect）"
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Switch(
+                        checked = dspTelemetry.loudnessLeveling,
+                        onCheckedChange = onToggleLoudnessLeveling,
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                    )
+                }
+            }
+        }
+
+        // Section 2.5: Native Desktop Floating Lyrics
+        item {
+            SettingsGroupContainer(header = "原生桌面悬浮歌词") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SettingsRowHeader(
+                        icon = Icons.Rounded.Subtitles,
+                        iconBg = Color(0xFF06B6D4),
+                        title = "开启桌面悬浮歌词",
+                        subtitle = if (hasOverlayPermission) {
+                            "退后台与锁屏原生直驱同步 · 拖动调节高度"
+                        } else {
+                            "需要先授予系统「悬浮窗 / 显示在其他应用上层」权限"
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Switch(
+                        checked = uiPrefs.desktopLyricsEnabled && hasOverlayPermission,
+                        onCheckedChange = { enable ->
+                            if (enable && !Settings.canDrawOverlays(context)) {
+                                onMessage("请在系统页中允许音潋「显示在其他应用上层」")
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:${context.packageName}"),
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            } else {
+                                onSetDesktopLyricsEnabled(enable)
+                            }
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                    )
+                }
+
+                if (!hasOverlayPermission) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${context.packageName}"),
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("前往授予悬浮窗权限")
+                    }
+                } else {
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        DesktopLyricsStyle.entries.forEach { st ->
+                            SettingsSegmentChip(
+                                label = st.label,
+                                selected = uiPrefs.desktopLyricsStyle == st,
+                                onClick = { onSetDesktopLyricsStyle(st) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        SettingsSegmentChip(
+                            label = "立即预览",
+                            selected = false,
+                            onClick = onPreviewDesktopLyrics,
+                        )
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(14.5f to "小字", 16.5f to "标准", 19.0f to "大字").forEach { (sp, label) ->
+                            SettingsSegmentChip(
+                                label = label,
+                                selected = kotlin.math.abs(uiPrefs.desktopLyricsFontSp - sp) < 0.6f,
+                                onClick = { onSetDesktopLyricsFontSp(sp) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("显示双行 / 翻译歌词", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+                        Switch(
+                            checked = uiPrefs.desktopLyricsDualLine,
+                            onCheckedChange = onSetDesktopLyricsDualLine,
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("触摸穿透锁定", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+                            Text("锁定后防误触，可从通知栏一键解锁", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+                        }
+                        Switch(
+                            checked = uiPrefs.desktopLyricsLocked,
+                            onCheckedChange = onSetDesktopLyricsLocked,
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("应用内也显示桌面歌词", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+                        Switch(
+                            checked = uiPrefs.desktopLyricsShowInApp,
+                            onCheckedChange = onSetDesktopLyricsShowInApp,
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                        )
+                    }
+                }
             }
         }
 
@@ -701,28 +879,6 @@ fun SettingsScreen(
                             label = mq.label,
                             selected = uiPrefs.motionQuality == mq,
                             onClick = { onSetMotionQuality(mq) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
-                Spacer(Modifier.height(14.dp))
-
-                SettingsRowHeader(
-                    icon = Icons.Rounded.AutoAwesomeMosaic,
-                    iconBg = Color(0xFF06B6D4),
-                    title = "播放器视觉风格",
-                    subtitle = uiPrefs.playerStyle.subtitle,
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    PlayerStyle.entries.forEach { style ->
-                        SettingsSegmentChip(
-                            label = style.shortLabel,
-                            selected = uiPrefs.playerStyle == style,
-                            onClick = { onSetPlayerStyle(style) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -856,7 +1012,7 @@ fun SettingsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "Ondune · 音潋  v0.4.0-alpha.2",
+                        text = "Ondune · 音潋  v0.5.0-alpha.1",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = palette.textPrimary,
                     )

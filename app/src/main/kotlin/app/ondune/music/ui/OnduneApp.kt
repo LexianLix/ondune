@@ -1,5 +1,6 @@
 package app.ondune.music.ui
 
+import android.content.res.Configuration
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -51,10 +52,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,6 +81,7 @@ import app.ondune.music.ui.theme.LyricFontScale
 import app.ondune.music.ui.graphics.captureViewSnapshot
 import app.ondune.music.ui.graphics.rememberArtworkAtmosphere
 import app.ondune.music.ui.player.AudioFxSheet
+import app.ondune.music.ui.player.CdShelfOverlay
 import app.ondune.music.ui.player.CommentsSheet
 import app.ondune.music.ui.player.FloatingMiniPlayer
 import app.ondune.music.ui.player.FullPlayerOverlay
@@ -144,6 +148,9 @@ fun OnduneApp(
 ) {
     val uiPrefs by appViewModel.uiPrefs.collectAsStateWithLifecycle()
     val playback by appViewModel.playbackState.collectAsStateWithLifecycle()
+    val dspTelemetry by appViewModel.dspTelemetry.collectAsStateWithLifecycle()
+    val shelfSongs by appViewModel.shelfSongs.collectAsStateWithLifecycle()
+    val shelfLoading by appViewModel.shelfLoading.collectAsStateWithLifecycle()
     val authState by appViewModel.authState.collectAsStateWithLifecycle()
     val useMockData by appViewModel.useMockData.collectAsStateWithLifecycle()
     val userSettings by appViewModel.userSettings.collectAsStateWithLifecycle()
@@ -157,6 +164,10 @@ fun OnduneApp(
 
     var showSplash by remember { mutableStateOf(true) }
     var fullPlayerOpen by remember { mutableStateOf(false) }
+    var cdShelfOpen by remember { mutableStateOf(false) }
+    var cdShelfOpenedByLandscape by remember { mutableStateOf(false) }
+    var cdShelfSource by remember { mutableStateOf(0) }
+    var miniCoverBounds by remember { mutableStateOf<Rect?>(null) }
     var playerDragFraction by remember { mutableFloatStateOf(0f) }
     var songSheetRequest by remember { mutableStateOf<SongSheetRequest?>(null) }
     var showQualitySheet by remember { mutableStateOf(false) }
@@ -166,6 +177,15 @@ fun OnduneApp(
     var themeReveal by remember { mutableStateOf<ThemeRevealRequest?>(null) }
 
     val rootView = LocalView.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    fun openCdShelf(source: Int = cdShelfSource, byLandscape: Boolean = false) {
+        cdShelfSource = source
+        cdShelfOpenedByLandscape = byLandscape
+        cdShelfOpen = true
+        appViewModel.loadCdShelfSource(source)
+    }
 
     LaunchedEffect(Unit) {
         appViewModel.messages.collect { msg ->
@@ -177,8 +197,8 @@ fun OnduneApp(
 
     OnduneTheme(themeMode = uiPrefs.themeMode) {
         val palette = OnduneColors.current
-        LaunchedEffect(palette.isDark, fullPlayerOpen) {
-            onDarkSystemBarsChange(palette.isDark || fullPlayerOpen)
+        LaunchedEffect(palette.isDark, fullPlayerOpen, cdShelfOpen) {
+            onDarkSystemBarsChange(palette.isDark || fullPlayerOpen || cdShelfOpen)
         }
 
         val navController = rememberNavController()
@@ -186,6 +206,16 @@ fun OnduneApp(
         val currentRoute = backStackEntry?.destination?.route
         val isMainTab = MainTab.entries.any { it.route == currentRoute }
         val hideDockForForm = currentRoute == "account" || currentRoute == "settings"
+
+        // Auto-switch to wide 3D CD Shelf when rotating to landscape on Home (when FullPlayer is closed)
+        LaunchedEffect(isLandscape, currentRoute, fullPlayerOpen) {
+            if (isLandscape && !fullPlayerOpen && !cdShelfOpen && currentRoute == MainTab.HOME.route) {
+                openCdShelf(source = if (playback.queue.size >= 4) 2 else 0, byLandscape = true)
+            } else if (!isLandscape && cdShelfOpen && cdShelfOpenedByLandscape) {
+                cdShelfOpen = false
+                cdShelfOpenedByLandscape = false
+            }
+        }
 
         val hazeState = remember { HazeState() }
         val appBackdropHaze = remember { HazeState() }
@@ -310,6 +340,7 @@ fun OnduneApp(
                         onSongMore = { song -> songSheetRequest = SongSheetRequest(song) },
                         onOpenCollection = ::navigateCollection,
                         onOpenBrowse = { navController.navigate("browse") },
+                        onOpenCdShelf = { openCdShelf(source = if (playback.queue.size >= 4) 2 else 0, byLandscape = false) },
                         onOpenSearch = { navController.navigate("search") },
                         onOpenAccount = { navController.navigate("account") },
                         onToggleThemeWithReveal = { origin ->
@@ -466,18 +497,26 @@ fun OnduneApp(
                         authState = authState,
                         userSettings = userSettings,
                         uiPrefs = uiPrefs,
+                        dspTelemetry = dspTelemetry,
                         bottomPadding = contentBottomPadding,
                         onBack = { navController.popBackStack() },
                         onOpenAccount = { navController.navigate("account") },
                         onMessage = appViewModel::emitMessage,
                         onSetPreferredQuality = appViewModel::setPreferredQuality,
                         onSetRememberPlayback = appViewModel::setRememberPlayback,
+                        onToggleLoudnessLeveling = appViewModel::setLoudnessLeveling,
                         onSetThemeMode = appViewModel::setThemeMode,
                         onSetMotionQuality = appViewModel::setMotionQuality,
-                        onSetPlayerStyle = appViewModel::setPlayerStyle,
                         onSetLyricAlign = appViewModel::setLyricAlign,
                         onSetLyricFontScale = appViewModel::setLyricFontScale,
                         onSetIconStyle = appViewModel::setIconStyle,
+                        onSetDesktopLyricsEnabled = appViewModel::setDesktopLyricsEnabled,
+                        onSetDesktopLyricsLocked = appViewModel::setDesktopLyricsLocked,
+                        onSetDesktopLyricsDualLine = appViewModel::setDesktopLyricsDualLine,
+                        onSetDesktopLyricsShowInApp = appViewModel::setDesktopLyricsShowInApp,
+                        onSetDesktopLyricsStyle = appViewModel::setDesktopLyricsStyle,
+                        onSetDesktopLyricsFontSp = appViewModel::setDesktopLyricsFontSp,
+                        onPreviewDesktopLyrics = appViewModel::previewDesktopLyrics,
                     )
                 }
             }
@@ -508,6 +547,7 @@ fun OnduneApp(
                             onTogglePlayPause = appViewModel::togglePlayPause,
                             onSkipNext = appViewModel::skipNext,
                             onSkipPrevious = appViewModel::skipPrevious,
+                            onCoverBoundsChanged = { miniCoverBounds = it },
                             modifier = Modifier.weight(1f),
                         )
                     } else if (isMainTab) {
@@ -543,14 +583,43 @@ fun OnduneApp(
             }
             }
 
-            // Full-Screen Immersive Liquid Glass Player Overlay (4 Switchable Flagship Styles!)
+            // 3D Transparent Acrylic CD Jewel-Case Shelf Overlay (Image 1)
+            CdShelfOverlay(
+                visible = cdShelfOpen && !fullPlayerOpen,
+                songs = shelfSongs,
+                loading = shelfLoading,
+                currentSongMid = playback.song?.mid,
+                isPlaying = playback.isPlaying,
+                isSongLiked = { s -> likedOverrides[s.mid] ?: s.isLiked },
+                selectedSource = cdShelfSource,
+                onSelectSource = { src ->
+                    cdShelfSource = src
+                    appViewModel.loadCdShelfSource(src)
+                },
+                onPlaySongFromShelf = { list, idx, openPlayer ->
+                    appViewModel.playQueue(list, idx, shuffleFirst = false)
+                    if (openPlayer) {
+                        cdShelfOpen = false
+                        cdShelfOpenedByLandscape = false
+                        fullPlayerOpen = true
+                    }
+                },
+                onToggleLike = appViewModel::toggleLike,
+                onOpenSearch = { navController.navigate("search") },
+                onDismiss = {
+                    cdShelfOpen = false
+                    cdShelfOpenedByLandscape = false
+                },
+            )
+
+            // Full-Screen Sole Signature Liquid-Filled Vinyl & Mechanical Tonearm Player (Image 2)
             FullPlayerOverlay(
                 visible = fullPlayerOpen,
                 playback = playback,
                 positionMsFlow = appViewModel.positionMs,
                 isLiked = currentLiked,
                 atmosphere = atmosphere,
-                playerStyle = uiPrefs.playerStyle,
+                miniCoverBounds = miniCoverBounds,
                 lyricAlign = uiPrefs.lyricAlign,
                 lyricFontScale = uiPrefs.lyricFontScale,
                 motionQuality = uiPrefs.motionQuality,
@@ -562,7 +631,10 @@ fun OnduneApp(
                     fullPlayerOpen = false
                     playerDragFraction = 0f
                 },
-                onSelectPlayerStyle = appViewModel::setPlayerStyle,
+                onOpenCdShelf = {
+                    fullPlayerOpen = false
+                    openCdShelf(source = if (playback.queue.size >= 4) 2 else 0, byLandscape = false)
+                },
                 onTogglePlayPause = appViewModel::togglePlayPause,
                 onSkipNext = appViewModel::skipNext,
                 onSkipPrevious = appViewModel::skipPrevious,
@@ -690,9 +762,11 @@ fun OnduneApp(
             AudioFxSheet(
                 playback = playback,
                 presets = eqPresets,
+                dspTelemetry = dspTelemetry,
                 onSelectSpeed = appViewModel::setSpeed,
                 onSelectSleepTimer = appViewModel::setSleepTimer,
                 onSelectEqualizer = appViewModel::setEqualizerPreset,
+                onToggleLoudnessLeveling = appViewModel::setLoudnessLeveling,
                 onDismiss = { showAudioFxSheet = false },
             )
         }

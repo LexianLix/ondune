@@ -2,7 +2,6 @@ package app.ondune.music.core.player
 
 import android.content.Context
 import android.content.Intent
-import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -14,7 +13,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -51,10 +53,18 @@ internal class MediaPlayer @Inject constructor(
     override val state = mutableState.asStateFlow()
     private val position = MutableStateFlow(0L)
     override val positionMs = position.asStateFlow()
+    private val dspPrefs = context.getSharedPreferences("ondune_dsp_prefs", Context.MODE_PRIVATE)
+    private val dspProcessor = OnduneDspAudioProcessor().apply {
+        val savedPreset = dspPrefs.getInt("dsp_preset", -1).takeIf { it >= 0 }
+        val savedLeveling = dspPrefs.getBoolean("dsp_leveling", false)
+        setPreset(savedPreset)
+        setLoudnessLeveling(savedLeveling)
+    }
+    private val mutableDspTelemetry = MutableStateFlow(dspProcessor.telemetry())
+    override val dspTelemetry = mutableDspTelemetry.asStateFlow()
     private var quality = AudioQuality.STANDARD_128
     private var deadline: Long? = null
-    private var requestedPreset: Int? = null
-    private var equalizer: Equalizer? = null
+    private var requestedPreset: Int? = dspProcessor.currentPresetId()
     private var error: PlaybackFailure? = null
     private var queueContext: Pair<Boolean, String?>? = null
     private var inProgress = false
@@ -74,7 +84,20 @@ internal class MediaPlayer @Inject constructor(
         }.build()
 
     val engine: ExoPlayer by lazy {
-        ExoPlayer.Builder(context)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(true)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(dspProcessor))
+                    .build()
+            }
+        }
+        ExoPlayer.Builder(context, renderersFactory)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
@@ -110,6 +133,10 @@ internal class MediaPlayer @Inject constructor(
                     }
                     if (engine.isPlaying) {
                         position.value = engine.currentPosition
+                        val nextTelemetry = dspProcessor.telemetry()
+                        if (nextTelemetry != mutableDspTelemetry.value) {
+                            mutableDspTelemetry.value = nextTelemetry
+                        }
                         if (now - persistedAt >= 5000L) {
                             persistedAt = now
                             saveCurrent()
@@ -261,32 +288,29 @@ internal class MediaPlayer @Inject constructor(
         engine.setPlaybackSpeed(speed)
     }
 
-    override suspend fun equalizerPresets(): List<EqualizerPreset> = onMain {
-        val effect = equalizer
-        if (effect == null) emptyList() else List(effect.numberOfPresets.toInt()) { EqualizerPreset(it, effect.getPresetName(it.toShort())) }
-    }
+    override suspend fun equalizerPresets(): List<EqualizerPreset> = OnduneDspAudioProcessor.BUILTIN_PRESETS
 
     override suspend fun setEqualizerPreset(id: Int?) = onMain {
-        val effect = equalizer
-        if (id != null && (effect == null || id !in 0 until effect.numberOfPresets.toInt())) {
-            throw OnduneException(FailureKind.DEVICE, "当前设备没有这个均衡器预设")
+        if (id != null && OnduneDspAudioProcessor.BUILTIN_PRESETS.none { it.id == id }) {
+            throw OnduneException(FailureKind.DEVICE, "没有找到这个 DSP 均衡器预设")
         }
         requestedPreset = id
-        applyPreset()
+        dspProcessor.setPreset(id)
+        dspPrefs.edit().putInt("dsp_preset", id ?: -1).apply()
+        mutableDspTelemetry.value = dspProcessor.telemetry()
         publish()
+    }
+
+    override suspend fun setLoudnessLeveling(enabled: Boolean) = onMain {
+        dspProcessor.setLoudnessLeveling(enabled)
+        dspPrefs.edit().putBoolean("dsp_leveling", enabled).apply()
+        mutableDspTelemetry.value = dspProcessor.telemetry()
     }
 
     override suspend fun setSleepTimer(durationMs: Long?) = onMain {
         require(durationMs == null || durationMs in 1L..86_400_000L)
         deadline = durationMs?.let { SystemClock.elapsedRealtime() + it }
         publish()
-    }
-
-    override fun onAudioSessionIdChanged(audioSessionId: Int) {
-        equalizer?.release()
-        equalizer = if (audioSessionId == C.AUDIO_SESSION_ID_UNSET) null
-        else runCatching { Equalizer(0, audioSessionId) }.getOrNull()
-        applyPreset()
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -307,17 +331,6 @@ internal class MediaPlayer @Inject constructor(
         if (inProgress && !engine.isPlaying) saveCurrent()
         inProgress = engine.isPlaying
         publish()
-    }
-
-    private fun applyPreset() {
-        val preset = requestedPreset
-        equalizer?.let { effect ->
-            runCatching {
-                val enabled = preset != null && preset in 0 until effect.numberOfPresets.toInt()
-                if (enabled) effect.usePreset(checkNotNull(preset).toShort())
-                effect.enabled = enabled
-            }
-        }
     }
 
     private fun source(song: Song, mock: Boolean): MediaSource {

@@ -14,15 +14,13 @@ enum class AppThemeMode(val label: String) {
 }
 
 enum class MotionQuality(val label: String, val subtitle: String) {
-    RICH("极致流光", "AGSL 折射玻璃、流体背景与 120Hz 弹簧动效"),
+    RICH("极致流光", "AGSL 折射玻璃、流体黑胶与 120Hz 弹簧动效"),
     BALANCED("轻盈省电", "保留透明液态玻璃与核心动效，降低背景帧率"),
 }
 
-enum class PlayerStyle(val label: String, val shortLabel: String, val subtitle: String) {
-    AURORA_GLASS("极简流光", "流光", "Apple Music iOS 26 悬浮大封面与液态玻璃控制岛"),
-    VINYL_TURNTABLE("黑胶唱机", "黑胶", "Salt Player 拟物旋转唱片与机械唱臂落针动画"),
-    FULL_BLEED_POSTER("全屏海报", "海报", "专辑封面铺满整屏，叠加透明液态玻璃控制层"),
-    SPLIT_LYRIC_STAGE("同屏歌词", "同屏", "精致微缩封面 + 中央实时逐字滚动歌词同屏共赏"),
+enum class DesktopLyricsStyle(val label: String, val subtitle: String) {
+    LIQUID_GLASS("液态玻璃", "半透晶感胶囊衬底，任意壁纸清晰易读"),
+    MINIMAL("极简悬浮", "无框柔光描边悬浮字，轻盈无遮挡"),
 }
 
 enum class LyricAlignMode(val label: String) {
@@ -49,13 +47,20 @@ enum class AppIconStyle(
 data class UiPreferencesState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val motionQuality: MotionQuality = MotionQuality.RICH,
-    val playerStyle: PlayerStyle = PlayerStyle.AURORA_GLASS,
     val lyricAlign: LyricAlignMode = LyricAlignMode.START,
     val lyricFontScale: LyricFontScale = LyricFontScale.NORMAL,
     val iconStyle: AppIconStyle = AppIconStyle.AURORA,
     val showTranslation: Boolean = true,
     val showRomanization: Boolean = false,
     val searchHistory: List<String> = emptyList(),
+    // Native Desktop Floating Lyrics preferences
+    val desktopLyricsEnabled: Boolean = false,
+    val desktopLyricsLocked: Boolean = false,
+    val desktopLyricsDualLine: Boolean = true,
+    val desktopLyricsShowInApp: Boolean = false,
+    val desktopLyricsStyle: DesktopLyricsStyle = DesktopLyricsStyle.LIQUID_GLASS,
+    val desktopLyricsFontSp: Float = 16.5f,
+    val desktopLyricsPosY: Float = 0.14f,
 )
 
 class UiPreferencesStore(private val context: Context) {
@@ -69,14 +74,14 @@ class UiPreferencesStore(private val context: Context) {
             ?: AppThemeMode.SYSTEM
         val motion = prefs.getString("motion", null)?.let { runCatching { MotionQuality.valueOf(it) }.getOrNull() }
             ?: MotionQuality.RICH
-        val playerStyle = prefs.getString("player_style", null)?.let { runCatching { PlayerStyle.valueOf(it) }.getOrNull() }
-            ?: PlayerStyle.AURORA_GLASS
         val lyricAlign = prefs.getString("lyric_align", null)?.let { runCatching { LyricAlignMode.valueOf(it) }.getOrNull() }
             ?: LyricAlignMode.START
         val lyricFont = prefs.getString("lyric_font", null)?.let { runCatching { LyricFontScale.valueOf(it) }.getOrNull() }
             ?: LyricFontScale.NORMAL
         val icon = prefs.getString("icon", null)?.let { runCatching { AppIconStyle.valueOf(it) }.getOrNull() }
             ?: AppIconStyle.AURORA
+        val dlStyle = prefs.getString("dl_style", null)?.let { runCatching { DesktopLyricsStyle.valueOf(it) }.getOrNull() }
+            ?: DesktopLyricsStyle.LIQUID_GLASS
         val history = prefs.getString("search_history_v1", "")
             ?.split('\u001F')
             ?.map { it.trim() }
@@ -87,13 +92,19 @@ class UiPreferencesStore(private val context: Context) {
         return UiPreferencesState(
             themeMode = theme,
             motionQuality = motion,
-            playerStyle = playerStyle,
             lyricAlign = lyricAlign,
             lyricFontScale = lyricFont,
             iconStyle = icon,
             showTranslation = prefs.getBoolean("show_translation", true),
             showRomanization = prefs.getBoolean("show_romanization", false),
             searchHistory = history,
+            desktopLyricsEnabled = prefs.getBoolean("dl_enabled", false),
+            desktopLyricsLocked = prefs.getBoolean("dl_locked", false),
+            desktopLyricsDualLine = prefs.getBoolean("dl_dual", true),
+            desktopLyricsShowInApp = prefs.getBoolean("dl_show_in_app", false),
+            desktopLyricsStyle = dlStyle,
+            desktopLyricsFontSp = prefs.getFloat("dl_font_sp", 16.5f).coerceIn(13f, 22f),
+            desktopLyricsPosY = prefs.getFloat("dl_pos_y", 0.14f).coerceIn(0.06f, 0.86f),
         )
     }
 
@@ -105,11 +116,6 @@ class UiPreferencesStore(private val context: Context) {
     fun setMotionQuality(quality: MotionQuality) {
         prefs.edit().putString("motion", quality.name).apply()
         _state.value = _state.value.copy(motionQuality = quality)
-    }
-
-    fun setPlayerStyle(style: PlayerStyle) {
-        prefs.edit().putString("player_style", style.name).apply()
-        _state.value = _state.value.copy(playerStyle = style)
     }
 
     fun setLyricAlign(align: LyricAlignMode) {
@@ -130,6 +136,43 @@ class UiPreferencesStore(private val context: Context) {
     fun setShowRomanization(show: Boolean) {
         prefs.edit().putBoolean("show_romanization", show).apply()
         _state.value = _state.value.copy(showRomanization = show)
+    }
+
+    fun setDesktopLyricsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("dl_enabled", enabled).apply()
+        _state.value = _state.value.copy(desktopLyricsEnabled = enabled)
+    }
+
+    fun setDesktopLyricsLocked(locked: Boolean) {
+        prefs.edit().putBoolean("dl_locked", locked).apply()
+        _state.value = _state.value.copy(desktopLyricsLocked = locked)
+    }
+
+    fun setDesktopLyricsDualLine(dual: Boolean) {
+        prefs.edit().putBoolean("dl_dual", dual).apply()
+        _state.value = _state.value.copy(desktopLyricsDualLine = dual)
+    }
+
+    fun setDesktopLyricsShowInApp(show: Boolean) {
+        prefs.edit().putBoolean("dl_show_in_app", show).apply()
+        _state.value = _state.value.copy(desktopLyricsShowInApp = show)
+    }
+
+    fun setDesktopLyricsStyle(style: DesktopLyricsStyle) {
+        prefs.edit().putString("dl_style", style.name).apply()
+        _state.value = _state.value.copy(desktopLyricsStyle = style)
+    }
+
+    fun setDesktopLyricsFontSp(sp: Float) {
+        val clamped = sp.coerceIn(13f, 22f)
+        prefs.edit().putFloat("dl_font_sp", clamped).apply()
+        _state.value = _state.value.copy(desktopLyricsFontSp = clamped)
+    }
+
+    fun setDesktopLyricsPosY(fraction: Float) {
+        val clamped = fraction.coerceIn(0.06f, 0.86f)
+        prefs.edit().putFloat("dl_pos_y", clamped).apply()
+        _state.value = _state.value.copy(desktopLyricsPosY = clamped)
     }
 
     fun recordSearchQuery(query: String) {

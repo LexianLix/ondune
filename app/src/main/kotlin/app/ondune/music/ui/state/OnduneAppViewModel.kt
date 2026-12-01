@@ -3,7 +3,9 @@ package app.ondune.music.ui.state
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.ondune.music.core.data.AuthRepository
+import app.ondune.music.core.data.BrowseRepository
 import app.ondune.music.core.data.DownloadRepository
+import app.ondune.music.core.data.HomeRepository
 import app.ondune.music.core.data.LibraryRepository
 import app.ondune.music.core.data.SettingsRepository
 import app.ondune.music.core.data.SongDetailRepository
@@ -17,14 +19,16 @@ import app.ondune.music.core.model.Playlist
 import app.ondune.music.core.model.RepeatMode
 import app.ondune.music.core.model.Song
 import app.ondune.music.core.model.UserSettings
+import app.ondune.music.core.player.DspTelemetry
 import app.ondune.music.core.player.EqualizerPreset
 import app.ondune.music.core.player.PlayerController
+import app.ondune.music.overlay.DesktopLyricsOverlayManager
 import app.ondune.music.ui.theme.AppIconStyle
 import app.ondune.music.ui.theme.AppThemeMode
+import app.ondune.music.ui.theme.DesktopLyricsStyle
 import app.ondune.music.ui.theme.LyricAlignMode
 import app.ondune.music.ui.theme.LyricFontScale
 import app.ondune.music.ui.theme.MotionQuality
-import app.ondune.music.ui.theme.PlayerStyle
 import app.ondune.music.ui.theme.UiPreferencesState
 import app.ondune.music.ui.theme.UiPreferencesStore
 import app.ondune.music.ui.theme.shortLabel
@@ -67,15 +71,19 @@ data class CommentsUiState(
 class OnduneAppViewModel @Inject constructor(
     private val player: PlayerController,
     private val authRepository: AuthRepository,
+    private val homeRepository: HomeRepository,
+    private val browseRepository: BrowseRepository,
     private val libraryRepository: LibraryRepository,
     private val songDetailRepository: SongDetailRepository,
     private val downloadRepository: DownloadRepository,
     private val settingsRepository: SettingsRepository,
     private val uiPreferencesStore: UiPreferencesStore,
+    private val desktopLyricsOverlay: DesktopLyricsOverlayManager,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackState> = player.state
     val positionMs: StateFlow<Long> = player.positionMs
+    val dspTelemetry: StateFlow<DspTelemetry> = player.dspTelemetry
     val authState: StateFlow<AuthState> = authRepository.state
     val useMockData: StateFlow<Boolean> = settingsRepository.useMockData
     val uiPrefs: StateFlow<UiPreferencesState> = uiPreferencesStore.state
@@ -84,6 +92,11 @@ class OnduneAppViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = UserSettings(),
     )
+
+    private val _shelfSongs = MutableStateFlow<List<Song>>(emptyList())
+    val shelfSongs: StateFlow<List<Song>> = _shelfSongs.asStateFlow()
+    private val _shelfLoading = MutableStateFlow(false)
+    val shelfLoading: StateFlow<Boolean> = _shelfLoading.asStateFlow()
 
     val lyricOffsetMs: StateFlow<Long> = playbackState
         .map { it.song?.mid }
@@ -138,6 +151,12 @@ class OnduneAppViewModel @Inject constructor(
                 _equalizerPresets.value = it
             }
         }
+        viewModelScope.launch {
+            lyricOffsetMs.collect { offset ->
+                val cur = _lyricsState.value
+                desktopLyricsOverlay.updateLyrics(cur.songMid, cur.data, offset)
+            }
+        }
     }
 
     fun isSongLiked(song: Song): Boolean = _likedOverrides.value[song.mid] ?: song.isLiked
@@ -145,9 +164,11 @@ class OnduneAppViewModel @Inject constructor(
     private fun loadLyrics(song: Song) {
         viewModelScope.launch {
             _lyricsState.value = LyricsUiState(songMid = song.mid, loading = true)
+            desktopLyricsOverlay.updateLyrics(song.mid, null, lyricOffsetMs.value)
             runCatching { songDetailRepository.lyrics(song) }
                 .onSuccess { data ->
                     _lyricsState.value = LyricsUiState(songMid = song.mid, loading = false, data = data)
+                    desktopLyricsOverlay.updateLyrics(song.mid, data, lyricOffsetMs.value)
                 }
                 .onFailure { err ->
                     _lyricsState.value = LyricsUiState(
@@ -155,6 +176,7 @@ class OnduneAppViewModel @Inject constructor(
                         loading = false,
                         error = err.toFriendlyMessage(),
                     )
+                    desktopLyricsOverlay.updateLyrics(song.mid, null, lyricOffsetMs.value)
                 }
         }
     }
@@ -307,6 +329,13 @@ class OnduneAppViewModel @Inject constructor(
         viewModelScope.launch { runCatching { player.setEqualizerPreset(id) } }
     }
 
+    fun setLoudnessLeveling(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { player.setLoudnessLeveling(enabled) }
+                .onSuccess { emitMessage(if (enabled) "已开启 LUFS 智能响度均衡" else "已关闭响度均衡") }
+        }
+    }
+
     fun setSleepTimer(durationMs: Long?) {
         viewModelScope.launch {
             runCatching { player.setSleepTimer(durationMs) }
@@ -392,15 +421,78 @@ class OnduneAppViewModel @Inject constructor(
 
     fun setThemeMode(mode: AppThemeMode) = uiPreferencesStore.setThemeMode(mode)
     fun setMotionQuality(quality: MotionQuality) = uiPreferencesStore.setMotionQuality(quality)
-    fun setPlayerStyle(style: PlayerStyle) {
-        uiPreferencesStore.setPlayerStyle(style)
-        emitMessage("播放器已切换为「${style.label}」")
-    }
     fun setLyricAlign(align: LyricAlignMode) = uiPreferencesStore.setLyricAlign(align)
     fun setLyricFontScale(scale: LyricFontScale) = uiPreferencesStore.setLyricFontScale(scale)
     fun recordSearchQuery(query: String) = uiPreferencesStore.recordSearchQuery(query)
     fun removeSearchQuery(query: String) = uiPreferencesStore.removeSearchQuery(query)
     fun clearSearchHistory() = uiPreferencesStore.clearSearchHistory()
+
+    // Desktop Floating Lyrics Controls
+    fun canDrawDesktopLyrics(): Boolean = desktopLyricsOverlay.canDrawOverlays()
+    fun setDesktopLyricsEnabled(enabled: Boolean) {
+        uiPreferencesStore.setDesktopLyricsEnabled(enabled)
+        if (enabled && desktopLyricsOverlay.canDrawOverlays()) {
+            desktopLyricsOverlay.triggerPreview(4000L)
+        }
+    }
+    fun setDesktopLyricsLocked(locked: Boolean) {
+        uiPreferencesStore.setDesktopLyricsLocked(locked)
+        if (locked) emitMessage("桌面歌词已开启触摸穿透锁，可随时从通知栏解锁")
+    }
+    fun setDesktopLyricsDualLine(dual: Boolean) {
+        uiPreferencesStore.setDesktopLyricsDualLine(dual)
+        desktopLyricsOverlay.triggerPreview(3500L)
+    }
+    fun setDesktopLyricsShowInApp(show: Boolean) = uiPreferencesStore.setDesktopLyricsShowInApp(show)
+    fun setDesktopLyricsStyle(style: DesktopLyricsStyle) {
+        uiPreferencesStore.setDesktopLyricsStyle(style)
+        desktopLyricsOverlay.triggerPreview(4000L)
+    }
+    fun setDesktopLyricsFontSp(sp: Float) {
+        uiPreferencesStore.setDesktopLyricsFontSp(sp)
+        desktopLyricsOverlay.triggerPreview(3500L)
+    }
+    fun previewDesktopLyrics() {
+        if (!desktopLyricsOverlay.canDrawOverlays()) {
+            emitMessage("请先授予「悬浮窗权限」以启用桌面歌词")
+            return
+        }
+        if (!uiPrefs.value.desktopLyricsEnabled) {
+            uiPreferencesStore.setDesktopLyricsEnabled(true)
+        }
+        desktopLyricsOverlay.triggerPreview(4500L)
+    }
+
+    /**
+     * Loads a curated stack of songs with crisp cover art for the 3D CD Jewel-Case Shelf.
+     * Source: 0 = 推荐漫游 (Home + New Songs), 1 = 我喜欢, 2 = 当前队列
+     */
+    fun loadCdShelfSource(source: Int) {
+        viewModelScope.launch {
+            _shelfLoading.value = true
+            val list = when (source) {
+                2 -> playbackState.value.queue
+                1 -> runCatching { libraryRepository.likedSongs(page = 1, pageSize = 40).items }.getOrDefault(emptyList())
+                else -> {
+                    val homeSongs = runCatching {
+                        val feed = homeRepository.home()
+                        (feed.daily + feed.radar + feed.newSongs)
+                    }.getOrDefault(emptyList())
+                    val extra = if (homeSongs.size < 16) {
+                        runCatching { browseRepository.newSongs(page = 1, pageSize = 36).items }.getOrDefault(emptyList())
+                    } else emptyList()
+                    (homeSongs + extra).distinctBy { it.mid }
+                }
+            }
+            val fallback = if (list.isEmpty()) {
+                playbackState.value.queue.ifEmpty {
+                    runCatching { browseRepository.newSongs(page = 1, pageSize = 32).items }.getOrDefault(emptyList())
+                }
+            } else list
+            _shelfSongs.value = fallback.distinctBy { it.mid }
+            _shelfLoading.value = false
+        }
+    }
 
     fun setIconStyle(style: AppIconStyle) {
         uiPreferencesStore.setIconStyle(style)

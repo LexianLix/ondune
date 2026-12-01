@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Explore
@@ -121,6 +122,7 @@ fun HomeScreen(
     onSongMore: (Song) -> Unit,
     onOpenCollection: (CollectionKind, String, String, String, String?, Boolean, Boolean) -> Unit,
     onOpenBrowse: () -> Unit,
+    onOpenCdShelf: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenAccount: () -> Unit,
     onToggleThemeWithReveal: (Offset) -> Unit,
@@ -240,6 +242,34 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        // Signature Liquid Glass Pill Entry for Image 1: 3D Acrylic CD Shelf
+                        LiquidGlassSurface(
+                            shape = CircleShape,
+                            blurRadius = 16.dp,
+                            borderWidth = 0.75.dp,
+                            modifier = Modifier
+                                .height(40.dp)
+                                .applePressable(pressedScale = 0.92f, onClick = onOpenCdShelf),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Album,
+                                    contentDescription = "3D 唱片架",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "唱片架",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = palette.textPrimary,
+                                )
+                            }
+                        }
+
                         LiquidGlassCircleButton(
                             onClick = { onToggleThemeWithReveal(themeBtnCenter) },
                             size = 40.dp,
