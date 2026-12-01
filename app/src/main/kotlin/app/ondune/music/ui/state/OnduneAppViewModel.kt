@@ -31,6 +31,12 @@ import app.ondune.music.ui.theme.LyricFontScale
 import app.ondune.music.ui.theme.MotionQuality
 import app.ondune.music.ui.theme.UiPreferencesState
 import app.ondune.music.ui.theme.UiPreferencesStore
+import app.ondune.music.update.AppUpdateManager
+import app.ondune.music.update.ReleaseUpdateInfo
+import app.ondune.music.update.UpdateUiState
+import app.ondune.music.widget.OnduneWidgetUpdater
+import kotlinx.coroutines.delay
+import java.io.File
 import app.ondune.music.ui.theme.shortLabel
 import app.ondune.music.ui.theme.toFriendlyMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -79,11 +85,14 @@ class OnduneAppViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val uiPreferencesStore: UiPreferencesStore,
     private val desktopLyricsOverlay: DesktopLyricsOverlayManager,
+    private val updateManager: AppUpdateManager,
+    @Suppress("unused") private val widgetUpdater: OnduneWidgetUpdater,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackState> = player.state
     val positionMs: StateFlow<Long> = player.positionMs
     val dspTelemetry: StateFlow<DspTelemetry> = player.dspTelemetry
+    val updateState: StateFlow<UpdateUiState> = updateManager.state
     val authState: StateFlow<AuthState> = authRepository.state
     val useMockData: StateFlow<Boolean> = settingsRepository.useMockData
     val uiPrefs: StateFlow<UiPreferencesState> = uiPreferencesStore.state
@@ -160,6 +169,11 @@ class OnduneAppViewModel @Inject constructor(
         // Pre-warm 3D CD Shelf recommended stack silently in background for 0ms instant open!
         viewModelScope.launch {
             loadCdShelfSource(0)
+        }
+        // Gentle cold-start silent update check (respects ignored version!)
+        viewModelScope.launch {
+            delay(2800L)
+            updateManager.checkForUpdates(silent = true)
         }
     }
 
@@ -516,6 +530,18 @@ class OnduneAppViewModel @Inject constructor(
                 .onFailure { emitMessage(it.toFriendlyMessage()) }
         }
     }
+
+    fun checkForUpdates(silent: Boolean = false) {
+        viewModelScope.launch { updateManager.checkForUpdates(silent = silent) }
+    }
+
+    fun startUpdateDownload(info: ReleaseUpdateInfo) {
+        viewModelScope.launch { updateManager.downloadAndInstall(info) }
+    }
+
+    fun installReadyUpdate(apkFile: File) = updateManager.launchPackageInstaller(apkFile)
+    fun ignoreUpdateVersion(versionName: String) = updateManager.ignoreVersion(versionName)
+    fun dismissUpdateDialog() = updateManager.dismissDialog()
 
     fun emitMessage(text: String) {
         _messages.tryEmit(text)

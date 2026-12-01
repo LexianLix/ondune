@@ -169,7 +169,7 @@ fun HomeScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             // Personalized Editorial Header with Live Avatar & Liquid Glass Action Orbs
             item("home_header") {
@@ -319,6 +319,48 @@ fun HomeScreen(
                 val feed = state.feed
                 val dailyOrNew = feed.daily.ifEmpty { feed.newSongs.take(30) }
                 val radarOrFallback = feed.radar.ifEmpty { feed.daily }.ifEmpty { feed.newSongs }
+
+                // Compact Interactive 3-Card Liquid Glass Shortcut Strip (eliminates top empty air!)
+                item("home_quick_strip") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HomeShortcutPill(
+                            icon = Icons.Rounded.Album,
+                            label = "3D 唱片架",
+                            accent = palette.accent,
+                            onClick = onOpenCdShelf,
+                            modifier = Modifier.weight(1f),
+                        )
+                        HomeShortcutPill(
+                            icon = Icons.Rounded.NewReleases,
+                            label = "新歌速递",
+                            accent = Color(0xFF38BDF8),
+                            onClick = {
+                                onOpenCollection(
+                                    CollectionKind.NEW_SONGS,
+                                    "new_songs",
+                                    "新歌速递",
+                                    "最新发行精选",
+                                    feed.newSongs.firstOrNull()?.coverUrl,
+                                    false,
+                                    false,
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        HomeShortcutPill(
+                            icon = Icons.Rounded.Leaderboard,
+                            label = "榜单广场",
+                            accent = Color(0xFFF59E0B),
+                            onClick = onOpenBrowse,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
 
                 // Asymmetric Modern Editorial Bento Hero (organic, playful, non-uniform!)
                 item("home_hero_cards") {
@@ -1140,6 +1182,42 @@ private fun MusicOneQuickSongRow(
                 contentDescription = "更多",
                 tint = palette.textTertiary,
                 modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeShortcutPill(
+    icon: ImageVector,
+    label: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = OnduneColors.current
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(18.dp),
+        accentTint = accent,
+        blurRadius = 16.dp,
+        borderWidth = 0.75.dp,
+        modifier = modifier.applePressable(pressedScale = 0.93f, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

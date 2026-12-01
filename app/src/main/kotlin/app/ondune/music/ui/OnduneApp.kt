@@ -3,10 +3,18 @@ package app.ondune.music.ui
 import android.content.res.Configuration
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.launch
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -80,6 +88,7 @@ import app.ondune.music.ui.theme.LyricAlignMode
 import app.ondune.music.ui.theme.LyricFontScale
 import app.ondune.music.ui.graphics.captureViewSnapshot
 import app.ondune.music.ui.graphics.rememberArtworkAtmosphere
+import app.ondune.music.ui.player.AppUpdateDialog
 import app.ondune.music.ui.player.AudioFxSheet
 import app.ondune.music.ui.player.CdShelfOverlay
 import app.ondune.music.ui.player.CommentsSheet
@@ -149,6 +158,7 @@ fun OnduneApp(
     val uiPrefs by appViewModel.uiPrefs.collectAsStateWithLifecycle()
     val playback by appViewModel.playbackState.collectAsStateWithLifecycle()
     val dspTelemetry by appViewModel.dspTelemetry.collectAsStateWithLifecycle()
+    val updateState by appViewModel.updateState.collectAsStateWithLifecycle()
     val shelfSongs by appViewModel.shelfSongs.collectAsStateWithLifecycle()
     val shelfLoading by appViewModel.shelfLoading.collectAsStateWithLifecycle()
     val authState by appViewModel.authState.collectAsStateWithLifecycle()
@@ -202,14 +212,16 @@ fun OnduneApp(
         }
 
         val navController = rememberNavController()
+        val mainPagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+        val navScope = rememberCoroutineScope()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route
-        val isMainTab = MainTab.entries.any { it.route == currentRoute }
+        val isMainTab = currentRoute == "main_tabs" || currentRoute == null
         val hideDockForForm = currentRoute == "account" || currentRoute == "settings"
 
         // Auto-switch to wide 3D CD Shelf when rotating to landscape on Home (when FullPlayer is closed)
-        LaunchedEffect(isLandscape, currentRoute, fullPlayerOpen) {
-            if (isLandscape && !fullPlayerOpen && !cdShelfOpen && currentRoute == MainTab.HOME.route) {
+        LaunchedEffect(isLandscape, currentRoute, mainPagerState.currentPage, fullPlayerOpen) {
+            if (isLandscape && !fullPlayerOpen && !cdShelfOpen && isMainTab && mainPagerState.currentPage == 0) {
                 openCdShelf(source = if (playback.queue.size >= 4) 2 else 0, byLandscape = true)
             } else if (!isLandscape && cdShelfOpen && cdShelfOpenedByLandscape) {
                 cdShelfOpen = false
@@ -294,85 +306,78 @@ fun OnduneApp(
 
             NavHost(
                 navController = navController,
-                startDestination = MainTab.HOME.route,
+                startDestination = "main_tabs",
                 modifier = Modifier
                     .fillMaxSize()
                     .hazeSource(state = hazeState),
                 enterTransition = {
-                    val from = tabOrder(initialState.destination.route)
-                    val to = tabOrder(targetState.destination.route)
-                    if (from >= 0 && to >= 0) {
-                        val dir = if (to > from) 1 else -1
-                        slideInHorizontally(tween(280)) { dir * it / 5 } + fadeIn(tween(240))
-                    } else {
-                        slideInHorizontally(tween(300)) { it / 4 } + fadeIn(tween(220))
-                    }
+                    slideInHorizontally(tween(290)) { it / 4 } + fadeIn(tween(220))
                 },
                 exitTransition = {
-                    val from = tabOrder(initialState.destination.route)
-                    val to = tabOrder(targetState.destination.route)
-                    if (from >= 0 && to >= 0) {
-                        val dir = if (to > from) -1 else 1
-                        slideOutHorizontally(tween(240)) { dir * it / 6 } + fadeOut(tween(180))
-                    } else {
-                        fadeOut(tween(180))
-                    }
+                    fadeOut(tween(180))
                 },
                 popEnterTransition = {
-                    slideInHorizontally(tween(280)) { -it / 5 } + fadeIn(tween(220))
+                    slideInHorizontally(tween(260)) { -it / 5 } + fadeIn(tween(220))
                 },
                 popExitTransition = {
                     slideOutHorizontally(tween(240)) { it / 4 } + fadeOut(tween(180))
                 },
             ) {
-                composable(MainTab.HOME.route) {
-                    val vm: HomeViewModel = hiltViewModel()
-                    HomeScreen(
-                        viewModel = vm,
-                        authState = authState,
-                        atmosphere = atmosphere,
-                        currentSongMid = playback.song?.mid,
-                        isPlaying = playback.isPlaying,
-                        isSongLiked = { s -> likedOverrides[s.mid] ?: s.isLiked },
-                        bottomPadding = contentBottomPadding,
-                        onPlayOrExpand = { list, idx -> playOrExpand(list, idx) },
-                        onToggleLike = appViewModel::toggleLike,
-                        onSongMore = { song -> songSheetRequest = SongSheetRequest(song) },
-                        onOpenCollection = ::navigateCollection,
-                        onOpenBrowse = { navController.navigate("browse") },
-                        onOpenCdShelf = { openCdShelf(source = if (playback.queue.size >= 4) 2 else 0, byLandscape = false) },
-                        onOpenSearch = { navController.navigate("search") },
-                        onOpenAccount = { navController.navigate("account") },
-                        onToggleThemeWithReveal = { origin ->
-                            val snap = captureViewSnapshot(rootView)
-                            val next = if (palette.isDark) AppThemeMode.LIGHT else AppThemeMode.DARK
-                            themeReveal = ThemeRevealRequest(
-                                snapshot = snap,
-                                origin = origin,
-                                fallbackBackground = palette.background,
+                composable("main_tabs") {
+                    val homeVm: HomeViewModel = hiltViewModel()
+                    val libraryVm: LibraryViewModel = hiltViewModel()
+                    HorizontalPager(
+                        state = mainPagerState,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier.fillMaxSize(),
+                    ) { page ->
+                        if (page == 0) {
+                            HomeScreen(
+                                viewModel = homeVm,
+                                authState = authState,
+                                atmosphere = atmosphere,
+                                currentSongMid = playback.song?.mid,
+                                isPlaying = playback.isPlaying,
+                                isSongLiked = { s -> likedOverrides[s.mid] ?: s.isLiked },
+                                bottomPadding = contentBottomPadding,
+                                onPlayOrExpand = { list, idx -> playOrExpand(list, idx) },
+                                onToggleLike = appViewModel::toggleLike,
+                                onSongMore = { song -> songSheetRequest = SongSheetRequest(song) },
+                                onOpenCollection = ::navigateCollection,
+                                onOpenBrowse = { navController.navigate("browse") },
+                                onOpenCdShelf = { openCdShelf(source = if (playback.queue.size >= 4) 2 else 0, byLandscape = false) },
+                                onOpenSearch = { navController.navigate("search") },
+                                onOpenAccount = { navController.navigate("account") },
+                                onToggleThemeWithReveal = { origin ->
+                                    val snap = captureViewSnapshot(rootView)
+                                    val next = if (palette.isDark) AppThemeMode.LIGHT else AppThemeMode.DARK
+                                    themeReveal = ThemeRevealRequest(
+                                        snapshot = snap,
+                                        origin = origin,
+                                        fallbackBackground = palette.background,
+                                    )
+                                    appViewModel.setThemeMode(next)
+                                },
                             )
-                            appViewModel.setThemeMode(next)
-                        },
-                    )
-                }
-
-                composable(MainTab.LIBRARY.route) {
-                    val vm: LibraryViewModel = hiltViewModel()
-                    LibraryScreen(
-                        viewModel = vm,
-                        authState = authState,
-                        atmosphere = atmosphere,
-                        useMockData = useMockData,
-                        libraryVersion = libraryVersion,
-                        bottomPadding = contentBottomPadding,
-                        onMessage = appViewModel::emitMessage,
-                        onRefreshProfile = appViewModel::refreshAccountProfile,
-                        onOpenCollection = ::navigateCollection,
-                        onOpenArtist = ::navigateArtist,
-                        onOpenDownloads = { navController.navigate("downloads") },
-                        onOpenAccount = { navController.navigate("account") },
-                        onOpenSettings = { navController.navigate("settings") },
-                    )
+                        } else {
+                            LibraryScreen(
+                                viewModel = libraryVm,
+                                authState = authState,
+                                atmosphere = atmosphere,
+                                useMockData = useMockData,
+                                libraryVersion = libraryVersion,
+                                bottomPadding = contentBottomPadding,
+                                onMessage = appViewModel::emitMessage,
+                                onRefreshProfile = appViewModel::refreshAccountProfile,
+                                onOpenCollection = ::navigateCollection,
+                                onOpenArtist = ::navigateArtist,
+                                onOpenDownloads = { navController.navigate("downloads") },
+                                onOpenCdShelf = { openCdShelf(source = 1, byLandscape = false) },
+                                onOpenAccount = { navController.navigate("account") },
+                                onOpenSettings = { navController.navigate("settings") },
+                            )
+                        }
+                    }
                 }
 
                 composable("browse") {
@@ -517,11 +522,12 @@ fun OnduneApp(
                         onSetDesktopLyricsStyle = appViewModel::setDesktopLyricsStyle,
                         onSetDesktopLyricsFontSp = appViewModel::setDesktopLyricsFontSp,
                         onPreviewDesktopLyrics = appViewModel::previewDesktopLyrics,
+                        onCheckForUpdates = { appViewModel.checkForUpdates(silent = false) },
                     )
                 }
             }
 
-            // MusicOne Spacious Split Liquid-Glass Bottom Dock
+            // Symmetric 3-Part Liquid-Glass Bottom Dock: [首页] — [居中 MiniPlayer] — [我的]
             AnimatedVisibility(
                 visible = showDock,
                 enter = slideInVertically { it } + fadeIn(),
@@ -537,6 +543,18 @@ fun OnduneApp(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (isMainTab) {
+                        SymmetricDockNavOrb(
+                            icon = MainTab.HOME.icon,
+                            label = MainTab.HOME.label,
+                            selected = mainPagerState.currentPage == 0,
+                            hazeState = hazeState,
+                            onClick = {
+                                navScope.launch { mainPagerState.animateScrollToPage(0) }
+                            },
+                        )
+                    }
+
                     if (hasMiniPlayer) {
                         FloatingMiniPlayer(
                             playback = playback,
@@ -559,15 +577,13 @@ fun OnduneApp(
                     }
 
                     if (isMainTab) {
-                        SplitLiquidGlassNavCapsule(
-                            currentRoute = currentRoute,
+                        SymmetricDockNavOrb(
+                            icon = MainTab.LIBRARY.icon,
+                            label = MainTab.LIBRARY.label,
+                            selected = mainPagerState.currentPage == 1,
                             hazeState = hazeState,
-                            onSelectTab = { tab ->
-                                navController.navigate(tab.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
+                            onClick = {
+                                navScope.launch { mainPagerState.animateScrollToPage(1) }
                             },
                         )
                     }
@@ -635,6 +651,7 @@ fun OnduneApp(
                     fullPlayerOpen = false
                     openCdShelf(source = if (playback.queue.size >= 4) 2 else 0, byLandscape = false)
                 },
+                onMessage = appViewModel::emitMessage,
                 onTogglePlayPause = appViewModel::togglePlayPause,
                 onSkipNext = appViewModel::skipNext,
                 onSkipPrevious = appViewModel::skipPrevious,
@@ -781,6 +798,15 @@ fun OnduneApp(
                 onDismiss = { commentsSong = null },
             )
         }
+
+        // In-App Online Update Dialog
+        AppUpdateDialog(
+            state = updateState,
+            onStartDownload = appViewModel::startUpdateDownload,
+            onInstallReady = appViewModel::installReadyUpdate,
+            onIgnoreVersion = appViewModel::ignoreUpdateVersion,
+            onDismiss = appViewModel::dismissUpdateDialog,
+        )
         }
     }
 }
@@ -820,60 +846,58 @@ private fun IdleMiniCapsule(
 }
 
 @Composable
-private fun SplitLiquidGlassNavCapsule(
-    currentRoute: String?,
+private fun SymmetricDockNavOrb(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
     hazeState: HazeState,
-    onSelectTab: (MainTab) -> Unit,
+    onClick: () -> Unit,
 ) {
     val palette = OnduneColors.current
-    val itemWidth = 50.dp
-    val selectedIndex = MainTab.entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
-    val indicatorOffset by animateDpAsState(
-        targetValue = itemWidth * selectedIndex,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
-        label = "navPillSlide",
+    val haptic = LocalHapticFeedback.current
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.12f else 0.96f,
+        animationSpec = spring(dampingRatio = 0.50f, stiffness = 520f),
+        label = "orbScale",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (selected) palette.accent else palette.textSecondary,
+        animationSpec = tween(200),
+        label = "orbTint",
     )
 
     LiquidGlassSurface(
-        shape = RoundedCornerShape(24.dp),
+        shape = CircleShape,
         hazeState = hazeState,
+        accentTint = if (selected) palette.accent else null,
         blurRadius = 16.dp,
-        borderWidth = 0.75.dp,
-        modifier = Modifier.height(60.dp),
-        contentAlignment = Alignment.CenterStart,
+        borderWidth = if (selected) 1.0.dp else 0.75.dp,
+        modifier = Modifier
+            .size(60.dp)
+            .applePressable(pressedScale = 0.86f) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier.padding(5.dp),
-            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(if (selected) palette.glassPillActive else Color.Transparent),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconTint,
                 modifier = Modifier
-                    .offset(x = indicatorOffset)
-                    .width(itemWidth)
-                    .height(50.dp)
-                    .clip(RoundedCornerShape(19.dp))
-                    .background(palette.glassPillActive)
+                    .size(24.dp)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    },
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MainTab.entries.forEach { tab ->
-                    val selected = tab.route == currentRoute
-                    Box(
-                        modifier = Modifier
-                            .width(itemWidth)
-                            .height(50.dp)
-                            .clip(RoundedCornerShape(19.dp))
-                            .applePressable(pressedScale = 0.86f) { onSelectTab(tab) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = if (selected) palette.accent else palette.textSecondary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                }
-            }
         }
     }
 }

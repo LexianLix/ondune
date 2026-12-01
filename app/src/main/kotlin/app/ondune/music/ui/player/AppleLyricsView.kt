@@ -119,6 +119,7 @@ fun AppleLyricsView(
     onResetOffset: () -> Unit = {},
     onCycleAlign: () -> Unit = {},
     onCycleFontScale: () -> Unit = {},
+    onOpenPoster: ((Int) -> Unit)? = null,
     onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -438,6 +439,13 @@ fun AppleLyricsView(
                     active = showOffsetControls || lyricOffsetMs != 0L,
                     onClick = { showOffsetControls = !showOffsetControls },
                 )
+                if (onOpenPoster != null && lines.isNotEmpty()) {
+                    LyricToolbarPill(
+                        label = "海报",
+                        active = false,
+                        onClick = { onOpenPoster(activeIndex.coerceAtLeast(0)) },
+                    )
+                }
             }
         }
         }
@@ -644,19 +652,23 @@ private fun LyricToolbarPill(
     active: Boolean,
     onClick: () -> Unit,
 ) {
+    val bgAlpha by animateFloatAsState(
+        targetValue = if (active) 0.22f else 0.09f,
+        animationSpec = tween(200),
+        label = "pillBg",
+    )
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (active) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.12f))
-            .border(0.7.dp, Color.White.copy(alpha = if (active) 0.44f else 0.20f), RoundedCornerShape(14.dp))
-            .applePressable(pressedScale = 0.92f, onClick = onClick)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = bgAlpha))
+            .applePressable(pressedScale = 0.90f, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = if (active) Color.White else Color.White.copy(alpha = 0.76f),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+            color = if (active) Color.White else Color.White.copy(alpha = 0.72f),
         )
     }
 }

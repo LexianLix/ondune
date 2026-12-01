@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -207,7 +209,29 @@ fun SearchScreen(
         }
 
         LazyColumn(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .pointerInput(state.submittedQuery, state.activeType) {
+                    if (state.submittedQuery.isBlank()) return@pointerInput
+                    var dragSum = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragSum = 0f },
+                        onDragEnd = {
+                            val entries = SearchType.entries
+                            val curIdx = entries.indexOf(state.activeType)
+                            if (dragSum < -90f && curIdx < entries.lastIndex) {
+                                keyboard?.hide()
+                                viewModel.selectType(entries[curIdx + 1])
+                            } else if (dragSum > 90f && curIdx > 0) {
+                                keyboard?.hide()
+                                viewModel.selectType(entries[curIdx - 1])
+                            }
+                            dragSum = 0f
+                        },
+                        onDragCancel = { dragSum = 0f },
+                        onHorizontalDrag = { _, dragAmount -> dragSum += dragAmount },
+                    )
+                },
             contentPadding = PaddingValues(bottom = bottomPadding),
         ) {
             when {

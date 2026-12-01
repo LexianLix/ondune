@@ -19,7 +19,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
@@ -581,15 +585,11 @@ fun CommentsSheet(
     val palette = OnduneColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
-    var commentTab by remember { mutableStateOf(0) } // 0 = 热门, 1 = 最新
+    val commentPagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val scope = rememberCoroutineScope()
 
-    val displayedComments = remember(state.items, commentTab) {
-        if (commentTab == 0) {
-            state.items.sortedByDescending { it.likeCount }
-        } else {
-            state.items.sortedByDescending { it.publishedAtMs }
-        }
-    }
+    val hotComments = remember(state.items) { state.items.sortedByDescending { it.likeCount } }
+    val latestComments = remember(state.items) { state.items.sortedByDescending { it.publishedAtMs } }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -651,12 +651,14 @@ fun CommentsSheet(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     listOf(0 to "热评", 1 to "最新").forEach { (idx, label) ->
-                        val active = commentTab == idx
+                        val active = commentPagerState.currentPage == idx
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(if (active) palette.primaryButtonBg else Color.Transparent)
-                                .applePressable(pressedScale = 0.92f) { commentTab = idx }
+                                .applePressable(pressedScale = 0.92f) {
+                                    scope.launch { commentPagerState.animateScrollToPage(idx) }
+                                }
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                         ) {
                             Text(
@@ -692,7 +694,7 @@ fun CommentsSheet(
                         }
                     }
                 }
-                displayedComments.isEmpty() -> {
+                state.items.isEmpty() -> {
                     Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("这首歌暂时还没有评论", color = palette.textSecondary)
@@ -704,11 +706,16 @@ fun CommentsSheet(
                     }
                 }
                 else -> {
-                    LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(displayedComments, key = { it.id }) { comment ->
+                    HorizontalPager(
+                        state = commentPagerState,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    ) { page ->
+                        val pageComments = if (page == 0) hotComments else latestComments
+                        LazyColumn(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(pageComments, key = { "${page}_${it.id}" }) { comment ->
                             val cardShape = RoundedCornerShape(18.dp)
                             Row(
                                 modifier = Modifier
@@ -796,6 +803,7 @@ fun CommentsSheet(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

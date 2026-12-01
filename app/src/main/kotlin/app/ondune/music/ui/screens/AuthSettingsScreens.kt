@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import app.ondune.music.CrashReporter
@@ -541,6 +542,7 @@ fun SettingsScreen(
     onSetDesktopLyricsStyle: (DesktopLyricsStyle) -> Unit,
     onSetDesktopLyricsFontSp: (Float) -> Unit,
     onPreviewDesktopLyrics: () -> Unit,
+    onCheckForUpdates: () -> Unit = {},
 ) {
     val palette = OnduneColors.current
     val context = LocalContext.current
@@ -979,9 +981,31 @@ fun SettingsScreen(
             }
         }
 
-        // Section 5: Diagnostics & About Ondune Card
+        // Section 5: Updates, Diagnostics & About Ondune Card
         item {
-            SettingsGroupContainer(header = "诊断与关于") {
+            SettingsGroupContainer(header = "更新、诊断与关于") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .applePressable(pressedScale = 0.98f, onClick = onCheckForUpdates)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SettingsRowHeader(
+                        icon = Icons.Rounded.SystemUpdate,
+                        iconBg = Color(0xFF10B981),
+                        title = "检查在线更新",
+                        subtitle = "直连 GitHub Releases · 镜像加速一键覆盖安装",
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary)
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(14.dp))
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1012,7 +1036,7 @@ fun SettingsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "Ondune · 音潋  v0.5.0-alpha.2",
+                        text = "Ondune · 音潋  v0.6.0-alpha.1",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = palette.textPrimary,
                     )

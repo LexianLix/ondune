@@ -25,6 +25,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -92,6 +98,7 @@ fun LibraryScreen(
     onOpenCollection: (CollectionKind, String, String, String, String?, Boolean, Boolean) -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenCdShelf: () -> Unit = {},
     onOpenAccount: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -420,8 +427,62 @@ fun LibraryScreen(
             }
         }
 
-        // "我的歌单" Bento Section
+        // Quick Utility Action Strip: 3D CD Shelf & Desktop Lyrics Shortcut
+        item("lib_quick_utils") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(20.dp),
+                    accentTint = palette.accent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .applePressable(pressedScale = 0.95f, onClick = onOpenCdShelf),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Album, contentDescription = null, tint = palette.accent, modifier = Modifier.size(20.dp))
+                        Column {
+                            Text("3D 唱片架", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                            Text("实景漫游挑歌", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+                        }
+                    }
+                }
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(20.dp),
+                    accentTint = Color(0xFF06B6D4),
+                    modifier = Modifier
+                        .weight(1f)
+                        .applePressable(pressedScale = 0.95f, onClick = onOpenSettings),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = Color(0xFF06B6D4), modifier = Modifier.size(20.dp))
+                        Column {
+                            Text("桌面歌词与更新", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                            Text("悬浮词 / DSP / 升级", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+                        }
+                    }
+                }
+            }
+        }
+
+        // "我的歌单" Bento Section with HorizontalPager swipeable Created ↔ Collected tabs!
         item("lib_playlists") {
+            val plPagerState = rememberPagerState(initialPage = activePlaylistTab, pageCount = { 2 })
+            val plScope = rememberCoroutineScope()
+            LaunchedEffect(plPagerState.currentPage) {
+                activePlaylistTab = plPagerState.currentPage
+            }
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
                     modifier = Modifier
@@ -458,22 +519,22 @@ fun LibraryScreen(
                 ) {
                     MusicOneTabPill(
                         label = "我创建的 ${state.ownPlaylists.size}",
-                        selected = activePlaylistTab == 0,
-                        onClick = { activePlaylistTab = 0 },
+                        selected = plPagerState.currentPage == 0,
+                        onClick = { plScope.launch { plPagerState.animateScrollToPage(0) } },
                         modifier = Modifier.weight(1f),
                     )
                     MusicOneTabPill(
                         label = "我收藏的 ${state.collectedPlaylists.size}",
-                        selected = activePlaylistTab == 1,
-                        onClick = { activePlaylistTab = 1 },
+                        selected = plPagerState.currentPage == 1,
+                        onClick = { plScope.launch { plPagerState.animateScrollToPage(1) } },
                         modifier = Modifier.weight(1f),
                     )
                 }
 
-                AnimatedContent(
-                    targetState = activePlaylistTab,
-                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
-                    label = "playlistTabSwitch",
+                HorizontalPager(
+                    state = plPagerState,
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
                 ) { tab ->
                     val list = if (tab == 0) state.ownPlaylists else state.collectedPlaylists
                     if (list.isEmpty()) {
