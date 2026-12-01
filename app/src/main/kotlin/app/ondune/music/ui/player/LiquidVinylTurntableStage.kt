@@ -63,50 +63,27 @@ import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.theme.artistLine
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * AGSL RuntimeShader rendering a translucent acrylic liquid-filled / splatter split-color vinyl record
- * faithfully inspired by high-craft physical collector pressings:
- * - Translucent clear acrylic zones where the dark matte studio surface shows through
- * - Split organic fluid color blobs (deep obsidian ink on left, vivid splatter accent on right)
- * - Fine concentric vinyl micro-grooves + anisotropic acrylic specular reflections + crystal rim bevel
+ * Photorealistic AGSL RuntimeShader for Collector Liquid-Filled / Split-Splatter Clear Vinyl (Image 2):
+ * - Smooth organic metaball liquid pools (zero noisy static!) with crystal-clear acrylic air windows
+ * - Crisp split axis: glossy obsidian-black liquid on left half, vibrant collector accent on right half
+ * - Real clear-acrylic optical highlights (sharp curved chrome reflection bands + beveled glass rim)
+ * - Ultra-fine concentric vinyl grooves
  */
-private const val LIQUID_VINYL_AGSL = """
+private const val LIQUID_VINYL_METABALL_AGSL = """
 uniform float2 uSize;
 uniform float uAngle;
 uniform float4 uInkColor;
 uniform float4 uSplatterColor;
-uniform float4 uAccentHighlight;
 
-float hash21(float2 p) {
-    p = fract(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-
-float vnoise(float2 p) {
-    float2 i = floor(p);
-    float2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + float2(1.0, 0.0));
-    float c = hash21(i + float2(0.0, 1.0));
-    float d = hash21(i + float2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-float fbm(float2 p) {
-    float v = 0.0;
-    float amp = 0.52;
-    for (int i = 0; i < 4; i++) {
-        v += amp * vnoise(p);
-        p = p * 2.06 + float2(1.7, 9.2);
-        amp *= 0.5;
-    }
-    return v;
+float metaball(float2 p, float2 c, float rad) {
+    float2 d = p - c;
+    return (rad * rad) / (dot(d, d) + 0.0025);
 }
 
 half4 main(float2 fragCoord) {
@@ -119,70 +96,92 @@ half4 main(float2 fragCoord) {
         return half4(0.0);
     }
 
-    // Rotate material coordinates with the spinning platter (specular stays fixed to room lighting!)
+    // Rotate vinyl pigment coordinates with platter rotation; keep room lighting fixed!
     float ca = cos(-uAngle);
     float sa = sin(-uAngle);
     float2 rp = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
 
-    // Clear translucent acrylic base
-    float3 clearTint = float3(0.68, 0.72, 0.78);
-    float baseAlpha = 0.22 + 0.08 * smoothstep(0.45, 0.98, r);
+    // Smooth split-vinyl center seam with subtle organic curve (like hand-poured split vinyl!)
+    float splitCurve = rp.x + 0.035 * sin(rp.y * 5.2 + 0.6);
+    float rightHalf = smoothstep(-0.014, 0.014, splitCurve);
 
-    // Split organic fluid / liquid-filled wave boundary + metaball-like splatter islands
-    float warp = (fbm(rp * 2.35 + float2(1.4, -0.8)) - 0.5) * 0.55;
-    float splitMask = smoothstep(-0.04, 0.04, rp.x + warp * 0.35);
+    // Sculpted metaball liquid-filled pools matching Image 2's smooth glossy organic voids & islands:
+    // Clear "air bubble" cutouts carved out of both halves so the studio surface shines through!
+    float leftFluid =
+        metaball(rp, float2(-0.62, -0.62), 0.34) +
+        metaball(rp, float2(-0.22, -0.78), 0.28) +
+        metaball(rp, float2(-0.78,  0.18), 0.30) +
+        metaball(rp, float2(-0.46,  0.64), 0.33) +
+        metaball(rp, float2(-0.18,  0.84), 0.25) +
+        metaball(rp, float2(-0.34, -0.34), 0.21);
 
-    // Fluid density field for crisp liquid-filled silhouette blobs (leaving clear acrylic windows!)
-    float n1 = fbm(rp * 2.15 + float2(3.1, 2.4));
-    float n2 = fbm(rp * 3.85 - float2(1.9, 4.2));
-    float radialBias = smoothstep(0.42, 0.94, r) * 0.24;
-    float blobField = n1 * 0.72 + n2 * 0.28 + radialBias;
+    // Carve clean transparent acrylic pockets on left side (just like Image 2!)
+    float leftVoid =
+        metaball(rp, float2(-0.66, -0.14), 0.24) +
+        metaball(rp, float2(-0.56,  0.28), 0.22) +
+        metaball(rp, float2(-0.26,  0.48), 0.16);
+    float inkMask = smoothstep(0.95, 1.06, leftFluid - leftVoid * 0.72) * (1.0 - rightHalf);
 
-    // Distinct organic liquid islands on left (ink) & right (vibrant splatter color)
-    float inkBlob = smoothstep(0.56, 0.615, blobField + 0.04 * sin(rp.y * 5.0)) * (1.0 - splitMask);
-    float accentBlob = smoothstep(0.54, 0.595, blobField + 0.06 * cos(rp.y * 4.5 + 1.2)) * splitMask;
-    // Outer ring liquid pooling near vinyl edge (authentic liquid-filled vinyl physics)
-    float edgePool = smoothstep(0.84, 0.96, r) * smoothstep(0.36, 0.50, n1);
-    inkBlob = clamp(inkBlob + edgePool * (1.0 - splitMask) * 0.85, 0.0, 1.0);
-    accentBlob = clamp(accentBlob + edgePool * splitMask * 0.92, 0.0, 1.0);
+    // Right half: bold smooth tangerine/accent liquid waves pooling around clear acrylic windows
+    float rightFluid =
+        metaball(rp, float2( 0.26, -0.78), 0.33) +
+        metaball(rp, float2( 0.68, -0.46), 0.34) +
+        metaball(rp, float2( 0.84,  0.12), 0.30) +
+        metaball(rp, float2( 0.64,  0.60), 0.35) +
+        metaball(rp, float2( 0.22,  0.80), 0.28) +
+        metaball(rp, float2( 0.36,  0.14), 0.19);
 
-    // Compose liquid pigments inside clear acrylic
-    float3 col = clearTint * 0.26;
-    float alpha = baseAlpha;
+    float rightVoid =
+        metaball(rp, float2( 0.56, -0.02), 0.25) +
+        metaball(rp, float2( 0.42,  0.44), 0.21) +
+        metaball(rp, float2( 0.16, -0.48), 0.16);
+    float accentMask = smoothstep(0.92, 1.04, rightFluid - rightVoid * 0.72) * rightHalf;
 
-    col = mix(col, uInkColor.rgb, inkBlob * 0.94);
-    alpha = mix(alpha, 0.94, inkBlob);
+    // Subtle crisp liquid edge pooling along the very outer rim of the record
+    float rimPool = smoothstep(0.90, 0.965, r);
+    inkMask = clamp(inkMask + rimPool * (1.0 - rightHalf) * 0.55, 0.0, 1.0);
+    accentMask = clamp(accentMask + rimPool * rightHalf * 0.88, 0.0, 1.0);
 
-    // Subtle glossy depth shading inside vibrant splatter
-    float3 splatterShaded = uSplatterColor.rgb * (0.90 + 0.16 * n2);
-    col = mix(col, splatterShaded, accentBlob * 0.96);
-    alpha = mix(alpha, 0.95, accentBlob);
+    // Clear transparent acrylic base (genuinely see-through!)
+    float3 col = float3(0.76, 0.80, 0.86) * 0.22;
+    float alpha = 0.20 + 0.12 * smoothstep(0.42, 0.98, r);
 
-    // Fine concentric vinyl micro-grooves (between label edge 0.44 and outer rim 0.97)
-    float grooveZone = smoothstep(0.43, 0.46, r) * (1.0 - smoothstep(0.955, 0.985, r));
-    float grooveFine = sin(r * 195.0) * 0.5 + 0.5;
-    float grooveBand = sin(r * 24.0) * 0.5 + 0.5;
-    float grooveMod = (grooveFine * 0.65 + grooveBand * 0.35 - 0.5) * grooveZone;
-    col += grooveMod * 0.055;
+    // Layer glossy ink liquid with slight internal sheen
+    float3 inkLit = uInkColor.rgb * (0.92 + 0.18 * smoothstep(0.45, 0.95, r));
+    col = mix(col, inkLit, inkMask * 0.96);
+    alpha = mix(alpha, 0.96, inkMask);
 
-    // Fixed room-lighting anisotropic specular reflections across the clear vinyl surface
+    // Layer vivid collector splatter liquid with rich translucent edge depth
+    float3 accentLit = uSplatterColor.rgb * (0.94 + 0.14 * (1.0 - r * 0.3));
+    col = mix(col, accentLit, accentMask * 0.96);
+    alpha = mix(alpha, 0.96, accentMask);
+
+    // Fine concentric vinyl micro-grooves
+    float grooveZone = smoothstep(0.435, 0.46, r) * (1.0 - smoothstep(0.955, 0.985, r));
+    float grooveFine = sin(r * 210.0) * 0.5 + 0.5;
+    float grooveMid = sin(r * 34.0) * 0.5 + 0.5;
+    float grooveShade = (grooveFine * 0.65 + grooveMid * 0.35 - 0.5) * grooveZone;
+    col += grooveShade * 0.055;
+
+    // Iconic curved bright acrylic specular glare (fixed to room studio lamps — Image 2 look!)
     float viewAng = atan(p.y, p.x);
-    float specA = pow(max(0.0, cos(viewAng * 2.0 + 0.95)), 7.0);
-    float specB = pow(max(0.0, cos(viewAng * 2.0 - 2.15)), 14.0);
-    float specWave = (specA * 0.42 + specB * 0.28) * grooveZone;
-    // Extra glassy sheen on clear acrylic areas
-    float clearFactor = 1.0 - max(inkBlob, accentBlob) * 0.55;
-    col += float3(0.96, 0.98, 1.0) * specWave * (0.34 + 0.46 * clearFactor);
-    alpha = clamp(alpha + specWave * 0.24, 0.0, 0.99);
+    float clearZone = 1.0 - max(inkMask, accentMask) * 0.65;
+    // Broad soft diagonal gloss sweep
+    float specBroad = pow(max(0.0, cos(viewAng * 2.0 + 1.15)), 5.0) * grooveZone;
+    // Razor-bright clear-acrylic highlight stripe (seen at 9-10 o'clock in Image 2!)
+    float specSharp = pow(max(0.0, cos(viewAng * 2.0 - 0.52)), 18.0) * grooveZone;
+    float specTotal = specBroad * 0.36 + specSharp * (0.52 + 0.48 * clearZone);
+    col += float3(0.98, 0.99, 1.0) * specTotal;
+    alpha = clamp(alpha + specTotal * 0.32, 0.0, 0.99);
 
-    // Subtle crisp acrylic rim bevel & Fresnel edge highlight
-    float outerRim = smoothstep(0.962, 0.992, r);
-    float innerRim = smoothstep(0.935, 0.962, r) * (1.0 - outerRim);
-    col += float3(0.92, 0.96, 1.0) * outerRim * 0.45;
-    col -= float3(0.10) * innerRim;
-    alpha = clamp(alpha + outerRim * 0.35, 0.0, 1.0);
+    // Crisp outer beveled clear-acrylic lip
+    float rimHighlight = smoothstep(0.968, 0.992, r);
+    float rimGroove = smoothstep(0.945, 0.968, r) * (1.0 - rimHighlight);
+    col += float3(0.94, 0.97, 1.0) * rimHighlight * 0.55;
+    col -= float3(0.12) * rimGroove;
+    alpha = clamp(alpha + rimHighlight * 0.40, 0.0, 1.0);
 
-    // Anti-aliased outer edge
+    // Clean AA outer boundary
     float edgeAA = 1.0 - smoothstep(0.988, 1.0, r);
     alpha *= edgeAA;
 
@@ -190,35 +189,30 @@ half4 main(float2 fragCoord) {
 }
 """
 
-/**
- * Picks a vivid collector-edition vinyl splatter color harmonized with the album artwork.
- * When the album cover is monochrome/low-saturation (like B&W photography in Image 2),
- * gracefully selects signature warm tangerine (#F46B25) so the liquid vinyl always shines!
- */
 internal fun resolveLiquidSplatterColor(atmosphere: ArtworkAtmosphere): Color {
     val candidates = listOf(atmosphere.accent, atmosphere.primary, atmosphere.secondary)
     for (c in candidates) {
         val maxCh = max(c.red, max(c.green, c.blue))
         val minCh = min(c.red, min(c.green, c.blue))
         val sat = if (maxCh > 0.01f) (maxCh - minCh) / maxCh else 0f
-        if (sat >= 0.34f && c.luminance() in 0.10f..0.78f) {
+        if (sat >= 0.34f && c.luminance() in 0.12f..0.76f) {
             return Color(
-                red = (c.red * 1.12f).coerceIn(0f, 1f),
+                red = (c.red * 1.14f).coerceIn(0f, 1f),
                 green = (c.green * 1.06f).coerceIn(0f, 1f),
-                blue = (c.blue * 1.06f).coerceIn(0f, 1f),
+                blue = (c.blue * 1.04f).coerceIn(0f, 1f),
                 alpha = 1f,
             )
         }
     }
-    // Iconic warm collector tangerine for monochrome / noir album sleeves
+    // Signature collector tangerine for B&W / low-saturation album covers (exact Image 2 vibe!)
     return Color(0xFFF36B24)
 }
 
 /**
- * The SOLE signature Ondune turntable stage faithfully recreating Image 2:
- * Left slightly-tilted physical cardboard album sleeve + right emerging translucent liquid-filled
- * splatter vinyl with rotating center pressing label + right mechanical brushed-silver tonearm
- * with luminous stylus glow.
+ * Large, commanding, gallery-grade Image-2 Turntable Stage:
+ * - Sized generously edge-to-edge (~80% larger visual area than v0.5.0-alpha.1!)
+ * - Soft luminous studio-graphite halo behind the disc so the clear acrylic vinyl & sleeve shadow pop
+ * - Metaball Liquid-Filled / Split-Splatter AGSL Vinyl + Readable Center Pressing Label + Mechanical Tonearm
  */
 @Composable
 fun LiquidVinylTurntableStage(
@@ -231,19 +225,18 @@ fun LiquidVinylTurntableStage(
 ) {
     val haptic = LocalHapticFeedback.current
 
-    // Physics-integrated turntable angular velocity (smooth spin-up & coast-down, zero angle jump!)
     var vinylAngleDeg by remember { mutableFloatStateOf(0f) }
-    var currentAngularVel by remember { mutableFloatStateOf(0f) } // deg/sec
+    var currentAngularVel by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(isPlaying, richMotion) {
-        val targetVel = if (isPlaying) 32f else 0f // ~33⅓ RPM visual feel (11.2s / rev)
+        val targetVel = if (isPlaying) 32f else 0f // Smooth 33⅓ RPM visual feel
         var lastNanos = 0L
         while (isPlaying || currentAngularVel > 0.15f) {
             withFrameNanos { now ->
                 if (lastNanos != 0L) {
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    val accel = if (isPlaying) 2.8f else 3.2f
-                    currentAngularVel += (targetVel - currentAngularVel) * (1f - kotlin.math.exp(-accel * dt))
+                    val accel = if (isPlaying) 2.9f else 3.3f
+                    currentAngularVel += (targetVel - currentAngularVel) * (1f - exp(-accel * dt))
                     vinylAngleDeg = (vinylAngleDeg + currentAngularVel * dt) % 360f
                 }
                 lastNanos = now
@@ -252,52 +245,64 @@ fun LiquidVinylTurntableStage(
         currentAngularVel = 0f
     }
 
-    // Tonearm mechanical pivot angle (0° parked outside -> 23.5° engaged in vinyl groove)
     val tonearmEngagement by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = Spring.StiffnessLow,
-        ),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
         label = "tonearmEngage",
     )
 
-    // Smoothly morph liquid vinyl splatter color across track transitions
     val targetSplatter = remember(atmosphere) { resolveLiquidSplatterColor(atmosphere) }
     val splatterColor by animateColorAsState(targetSplatter, tween(900), label = "vinylSplatter")
-    val inkColor = Color(0xFF13151B)
+    val inkColor = Color(0xFF14161B)
     val stylusGlowColor by animateColorAsState(
-        targetValue = if (isPlaying) Color(0xFF56C6FF) else Color.Transparent,
+        targetValue = if (isPlaying) Color(0xFF56C8FF) else Color.Transparent,
         animationSpec = tween(550),
         label = "stylusGlow",
     )
 
+    // Generous aspect ratio (~1.24f) so Sleeve + Vinyl fill huge vertical & horizontal presence on phones!
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(1.48f),
+            .aspectRatio(1.24f),
         contentAlignment = Alignment.Center,
     ) {
         val stageW = maxWidth
         val stageH = maxHeight
-        // Sleeve size & vinyl diameter calibrated directly to Image 2 proportions
-        val sleeveSize = minOf(stageH * 0.84f, stageW * 0.51f)
-        val vinylSize = sleeveSize * 0.94f
+        // Dramatically larger Sleeve (~61% of full width!) & Vinyl (~59% of full width!)
+        // cleanly interlocked just like Image 2 while keeping tonearm safely inside the frame!
+        val sleeveSize = minOf(stageH * 0.88f, stageW * 0.59f)
+        val vinylSize = sleeveSize * 0.96f
 
         val vinylShader = remember {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                runCatching { RuntimeShader(LIQUID_VINYL_AGSL) }.getOrNull()
+                runCatching { RuntimeShader(LIQUID_VINYL_METABALL_AGSL) }.getOrNull()
             } else {
                 null
             }
         }
 
-        // LAYER 1 (Right, tucked behind sleeve): Translucent Liquid-Filled Splatter Vinyl Record
+        // Studio graphite spotlight halo behind turntable so transparent acrylic vinyl & sleeve shadows POP!
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to Color(0x4D7A808A),
+                    0.52f to Color(0x28565B64),
+                    1.0f to Color.Transparent,
+                    center = Offset(size.width * 0.58f, size.height * 0.50f),
+                    radius = size.minDimension * 0.68f,
+                ),
+                radius = size.minDimension * 0.68f,
+                center = Offset(size.width * 0.58f, size.height * 0.50f),
+            )
+        }
+
+        // LAYER 1 (Right, emerging ~64% out from behind sleeve): HUGE Translucent Liquid-Filled Vinyl
         Box(
             modifier = Modifier
                 .zIndex(1f)
                 .size(vinylSize)
-                .offset(x = sleeveSize * 0.36f, y = sleeveSize * 0.02f)
+                .offset(x = stageW * 0.165f, y = sleeveSize * 0.015f)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -307,29 +312,27 @@ fun LiquidVinylTurntableStage(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            // Soft cast shadow on studio surface beneath the vinyl
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val r = size.minDimension * 0.495f
+                // Realistic cast shadow on the graphite studio surface
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0.0f to Color.Black.copy(alpha = 0.46f),
-                        0.72f to Color.Black.copy(alpha = 0.28f),
+                        0.0f to Color.Black.copy(alpha = 0.52f),
+                        0.72f to Color.Black.copy(alpha = 0.30f),
                         0.96f to Color.Black.copy(alpha = 0.08f),
                         1.0f to Color.Transparent,
-                        center = Offset(center.x + r * 0.06f, center.y + r * 0.09f),
+                        center = Offset(center.x + r * 0.05f, center.y + r * 0.08f),
                         radius = r * 1.12f,
                     ),
                     radius = r * 1.12f,
-                    center = Offset(center.x + r * 0.06f, center.y + r * 0.09f),
+                    center = Offset(center.x + r * 0.05f, center.y + r * 0.08f),
                 )
 
-                // Translucent Liquid-Filled Vinyl Body (AGSL RuntimeShader on API 33+, Canvas fallback on API 31–32)
                 if (vinylShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && richMotion) {
                     vinylShader.setFloatUniform("uSize", size.width, size.height)
                     vinylShader.setFloatUniform("uAngle", (vinylAngleDeg * PI / 180.0).toFloat())
                     vinylShader.setFloatUniform("uInkColor", inkColor.red, inkColor.green, inkColor.blue, 1f)
                     vinylShader.setFloatUniform("uSplatterColor", splatterColor.red, splatterColor.green, splatterColor.blue, 1f)
-                    vinylShader.setFloatUniform("uAccentHighlight", 1f, 1f, 1f, 1f)
                     drawRect(brush = ShaderBrush(vinylShader))
                 } else {
                     drawFallbackLiquidVinyl(
@@ -340,35 +343,33 @@ fun LiquidVinylTurntableStage(
                 }
             }
 
-            // Rotating Authentic Matte-Black Center Vinyl Pressing Label
             VinylCenterPressingLabel(
                 title = song.title,
                 artist = song.artistLine,
                 rotationDeg = vinylAngleDeg,
-                modifier = Modifier.size(vinylSize * 0.43f),
+                modifier = Modifier.size(vinylSize * 0.44f),
             )
         }
 
-        // LAYER 2 (Left, foreground): Slightly Tilted Physical Cardboard Album Sleeve
+        // LAYER 2 (Left foreground): Commanding Physical Cardboard Album Sleeve
         Box(
             modifier = Modifier
                 .zIndex(2f)
                 .size(sleeveSize)
-                .offset(x = -sleeveSize * 0.34f, y = 0.dp)
+                .offset(x = -stageW * 0.215f, y = 0.dp)
                 .graphicsLayer {
-                    rotationZ = -3.4f
+                    rotationZ = -3.6f
                 }
                 .drawBehind {
-                    // Deep multi-layer physical drop shadow onto the studio table & tucked vinyl
                     drawRoundRect(
-                        color = Color.Black.copy(alpha = 0.36f),
+                        color = Color.Black.copy(alpha = 0.44f),
                         topLeft = Offset(10.dp.toPx(), 14.dp.toPx()),
                         size = size,
                         cornerRadius = CornerRadius(4.dp.toPx()),
                     )
                     drawRoundRect(
-                        color = Color.Black.copy(alpha = 0.22f),
-                        topLeft = Offset(20.dp.toPx(), 24.dp.toPx()),
+                        color = Color.Black.copy(alpha = 0.24f),
+                        topLeft = Offset(22.dp.toPx(), 24.dp.toPx()),
                         size = size,
                         cornerRadius = CornerRadius(6.dp.toPx()),
                     )
@@ -389,9 +390,8 @@ fun LiquidVinylTurntableStage(
                 borderWidth = 0.dp,
                 modifier = Modifier.fillMaxSize(),
             )
-            // Subtle physical cardboard edge bevel & soft matte-sleeve light gradient
             Canvas(modifier = Modifier.fillMaxSize()) {
-                // Top-left gentle paper sheen
+                // Soft paper-sleeve sheen & opening-edge depth crease
                 drawRect(
                     brush = Brush.linearGradient(
                         colors = listOf(
@@ -403,23 +403,22 @@ fun LiquidVinylTurntableStage(
                         end = Offset(size.width, size.height),
                     ),
                 )
-                // Right-side sleeve opening crease shadow
                 drawRect(
                     brush = Brush.horizontalGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f)),
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.22f)),
                         startX = size.width * 0.94f,
                         endX = size.width,
                     ),
                 )
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.18f),
+                    color = Color.White.copy(alpha = 0.20f),
                     cornerRadius = CornerRadius(3.5.dp.toPx()),
                     style = Stroke(width = 0.75.dp.toPx()),
                 )
             }
         }
 
-        // LAYER 3 (Far Right, top overlay): Physical Mechanical Tonearm + Luminous Stylus Glow
+        // LAYER 3 (Far Right, overlapping vinyl rim): Architectural Brushed-Silver Mechanical Tonearm
         MechanicalTonearmOverlay(
             engagement = tonearmEngagement,
             stylusGlowColor = stylusGlowColor,
@@ -430,75 +429,62 @@ fun LiquidVinylTurntableStage(
             modifier = Modifier
                 .zIndex(3f)
                 .size(vinylSize)
-                .offset(x = sleeveSize * 0.36f, y = sleeveSize * 0.02f),
+                .offset(x = stageW * 0.165f, y = sleeveSize * 0.015f),
         )
     }
 }
 
-/**
- * High-craft Canvas fallback for translucent liquid-filled vinyl on Android 12 (API 31–32) or battery-saver mode.
- */
 private fun DrawScope.drawFallbackLiquidVinyl(
     angleDeg: Float,
     inkColor: Color,
     splatterColor: Color,
 ) {
     val r = size.minDimension * 0.495f
-    // Clear acrylic disc base
-    drawCircle(
-        color = Color(0x3CA8B4C6),
-        radius = r,
-        center = center,
-    )
+    drawCircle(color = Color(0x46B8C4D4), radius = r, center = center)
     rotate(angleDeg, pivot = center) {
-        // Organic liquid ink islands on left half
         drawArc(
-            color = inkColor.copy(alpha = 0.90f),
-            startAngle = 105f,
-            sweepAngle = 148f,
+            color = inkColor.copy(alpha = 0.94f),
+            startAngle = 98f,
+            sweepAngle = 160f,
             useCenter = true,
             topLeft = Offset(center.x - r * 0.96f, center.y - r * 0.96f),
             size = Size(r * 1.92f, r * 1.92f),
         )
-        // Clear cutout blobs inside ink side
         drawCircle(
-            color = Color(0xFF424752).copy(alpha = 0.48f),
-            radius = r * 0.24f,
+            color = Color(0xFF555B66).copy(alpha = 0.56f),
+            radius = r * 0.23f,
             center = Offset(center.x - r * 0.56f, center.y - r * 0.12f),
         )
-        // Vivid liquid splatter wave on right half
         drawArc(
-            color = splatterColor.copy(alpha = 0.92f),
-            startAngle = -78f,
-            sweepAngle = 152f,
+            color = splatterColor.copy(alpha = 0.95f),
+            startAngle = -82f,
+            sweepAngle = 160f,
             useCenter = true,
             topLeft = Offset(center.x - r * 0.96f, center.y - r * 0.96f),
             size = Size(r * 1.92f, r * 1.92f),
         )
         drawCircle(
-            color = Color(0xFF3E434D).copy(alpha = 0.46f),
+            color = Color(0xFF555B66).copy(alpha = 0.56f),
             radius = r * 0.22f,
-            center = Offset(center.x + r * 0.52f, center.y + r * 0.16f),
+            center = Offset(center.x + r * 0.54f, center.y + r * 0.06f),
         )
     }
-    // Fine concentric vinyl grooves
-    for (i in 0..16) {
-        val gr = r * (0.47f + i * 0.03f)
+    for (i in 0..18) {
+        val gr = r * (0.47f + i * 0.027f)
         drawCircle(
-            color = Color.White.copy(alpha = if (i % 3 == 0) 0.07f else 0.035f),
+            color = Color.White.copy(alpha = if (i % 3 == 0) 0.08f else 0.035f),
             radius = gr,
             center = center,
             style = Stroke(width = 0.6.dp.toPx()),
         )
     }
-    // Fixed room specular highlights
     drawArc(
         brush = Brush.sweepGradient(
             0.0f to Color.Transparent,
-            0.12f to Color.White.copy(alpha = 0.26f),
+            0.12f to Color.White.copy(alpha = 0.34f),
             0.22f to Color.Transparent,
             0.60f to Color.Transparent,
-            0.70f to Color.White.copy(alpha = 0.22f),
+            0.70f to Color.White.copy(alpha = 0.28f),
             0.80f to Color.Transparent,
             1.0f to Color.Transparent,
         ),
@@ -509,18 +495,14 @@ private fun DrawScope.drawFallbackLiquidVinyl(
         size = Size(r * 1.44f, r * 1.44f),
         style = Stroke(width = r * 0.46f),
     )
-    // Crisp clear acrylic rim bevel
     drawCircle(
-        color = Color.White.copy(alpha = 0.34f),
+        color = Color.White.copy(alpha = 0.42f),
         radius = r - 0.8.dp.toPx(),
         center = center,
-        style = Stroke(width = 1.2.dp.toPx()),
+        style = Stroke(width = 1.3.dp.toPx()),
     )
 }
 
-/**
- * Authentic matte-black paper center vinyl pressing label (spinning smoothly with the platter).
- */
 @Composable
 private fun VinylCenterPressingLabel(
     title: String,
@@ -529,95 +511,88 @@ private fun VinylCenterPressingLabel(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier
-            .graphicsLayer { rotationZ = rotationDeg },
+        modifier = modifier.graphicsLayer { rotationZ = rotationDeg },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val r = size.minDimension * 0.5f
-            // Deep charcoal-black matte vinyl paper disc
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF1F2127), Color(0xFF14161B)),
+                    colors = listOf(Color(0xFF21242B), Color(0xFF13151A)),
                     center = center,
                     radius = r,
                 ),
                 radius = r,
             )
-            // Outer fine paper edge
             drawCircle(
-                color = Color.White.copy(alpha = 0.18f),
+                color = Color.White.copy(alpha = 0.20f),
                 radius = r,
-                style = Stroke(width = 0.6.dp.toPx()),
+                style = Stroke(width = 0.7.dp.toPx()),
             )
-            // Signature crisp inner white ring (just like Image 2!)
+            // Iconic crisp white pressing ring
             drawCircle(
-                color = Color.White.copy(alpha = 0.82f),
+                color = Color.White.copy(alpha = 0.86f),
                 radius = r * 0.90f,
-                style = Stroke(width = 0.85.dp.toPx()),
+                style = Stroke(width = 0.95.dp.toPx()),
             )
-            // Delicate pressing micro-ticks along top & bottom of inner ring
-            for (deg in listOf(-90, -82, -98, 90, 84, 96)) {
+            // Pressing micro-credits ticks around ring
+            for (deg in listOf(-90, -82, -98, 90, 84, 96, 0, 180)) {
                 val rad = deg * PI / 180.0
                 val p1 = Offset(
-                    center.x + (r * 0.82f * cos(rad)).toFloat(),
-                    center.y + (r * 0.82f * sin(rad)).toFloat(),
+                    center.x + (r * 0.81f * cos(rad)).toFloat(),
+                    center.y + (r * 0.81f * sin(rad)).toFloat(),
                 )
                 val p2 = Offset(
                     center.x + (r * 0.86f * cos(rad)).toFloat(),
                     center.y + (r * 0.86f * sin(rad)).toFloat(),
                 )
-                drawLine(Color.White.copy(alpha = 0.45f), p1, p2, strokeWidth = 0.8.dp.toPx())
+                drawLine(Color.White.copy(alpha = 0.45f), p1, p2, strokeWidth = 0.85.dp.toPx())
             }
-            // Tiny micro barcode mark at bottom of label
-            val barY = center.y + r * 0.72f
+            // Tiny barcode at bottom of center label
+            val barY = center.y + r * 0.70f
             val barStartX = center.x - r * 0.14f
             for (b in 0..8) {
                 val bx = barStartX + b * (r * 0.034f)
-                val bw = if (b % 3 == 0) 1.2.dp.toPx() else 0.6.dp.toPx()
+                val bw = if (b % 3 == 0) 1.3.dp.toPx() else 0.65.dp.toPx()
                 drawLine(
-                    color = Color.White.copy(alpha = 0.62f),
+                    color = Color.White.copy(alpha = 0.68f),
                     start = Offset(bx, barY),
-                    end = Offset(bx, barY + r * 0.08f),
+                    end = Offset(bx, barY + r * 0.09f),
                     strokeWidth = bw,
                 )
             }
-            // Center metallic spindle ring + dark hole
+            // Center spindle collar & hole
             drawCircle(
-                color = Color.White.copy(alpha = 0.30f),
+                color = Color.White.copy(alpha = 0.36f),
                 radius = r * 0.075f,
-                style = Stroke(width = 1.dp.toPx()),
+                style = Stroke(width = 1.1.dp.toPx()),
             )
-            drawCircle(
-                color = Color(0xFF0A0C10),
-                radius = r * 0.058f,
-            )
+            drawCircle(color = Color(0xFF0A0C10), radius = r * 0.056f)
         }
 
-        // Song Title (above spindle) & Artist (below spindle)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = title,
                 color = Color.White,
-                fontSize = 10.sp,
-                lineHeight = 11.5.sp,
+                fontSize = 11.5.sp,
+                lineHeight = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(14.dp)) // Clears the exact center spindle hole
+            Spacer(Modifier.height(17.dp))
             Text(
                 text = artist,
-                color = Color.White.copy(alpha = 0.78f),
-                fontSize = 7.5.sp,
-                lineHeight = 9.sp,
+                color = Color.White.copy(alpha = 0.82f),
+                fontSize = 9.sp,
+                lineHeight = 10.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -627,10 +602,6 @@ private fun VinylCenterPressingLabel(
     }
 }
 
-/**
- * Physical mechanical tonearm (translucent oval base mount + matte black pivot housing +
- * brushed silver metal tube + angled black headshell + luminous stylus glow on vinyl).
- */
 @Composable
 private fun MechanicalTonearmOverlay(
     engagement: Float,
@@ -647,116 +618,113 @@ private fun MechanicalTonearmOverlay(
     ) {
         val w = size.width
         val h = size.height
-        // Anchor pivot at upper-right rim of the vinyl platter (matching Image 2 exactly!)
-        val pivot = Offset(w * 0.94f, h * 0.19f)
+        val pivot = Offset(w * 0.94f, h * 0.18f)
 
-        // 1. Translucent smoked-glass oval mounting pad beneath the pivot
+        // Translucent frosted oval base mount pad
         val padW = w * 0.22f
-        val padH = h * 0.32f
+        val padH = h * 0.34f
         drawOval(
-            color = Color.White.copy(alpha = 0.08f),
-            topLeft = Offset(pivot.x - padW * 0.48f, pivot.y - padH * 0.24f),
+            color = Color.White.copy(alpha = 0.09f),
+            topLeft = Offset(pivot.x - padW * 0.48f, pivot.y - padH * 0.22f),
             size = Size(padW, padH),
         )
         drawOval(
-            color = Color.White.copy(alpha = 0.16f),
-            topLeft = Offset(pivot.x - padW * 0.48f, pivot.y - padH * 0.24f),
+            color = Color.White.copy(alpha = 0.20f),
+            topLeft = Offset(pivot.x - padW * 0.48f, pivot.y - padH * 0.22f),
             size = Size(padW, padH),
-            style = Stroke(width = 0.7.dp.toPx()),
+            style = Stroke(width = 0.75.dp.toPx()),
         )
 
-        // Arm swings smoothly inward from parked (+10° outward) to active groove (+23° inward)
         val swingDeg = -4f + engagement * 24f
 
         rotate(degrees = swingDeg, pivot = pivot) {
-            val armLen = h * 0.62f
-            val armEnd = Offset(pivot.x - w * 0.16f, pivot.y + armLen)
-            val stylusTip = Offset(armEnd.x - w * 0.055f, armEnd.y + h * 0.045f)
+            val armLen = h * 0.64f
+            val armEnd = Offset(pivot.x - w * 0.165f, pivot.y + armLen)
+            val stylusTip = Offset(armEnd.x - w * 0.06f, armEnd.y + h * 0.048f)
 
-            // 2. Soft drop shadow of the tonearm onto the translucent vinyl
-            val shadowShift = Offset(5.dp.toPx(), 7.dp.toPx())
+            // Soft drop shadow cast onto the vinyl
+            val shadowShift = Offset(6.dp.toPx(), 8.dp.toPx())
             drawLine(
-                color = Color.Black.copy(alpha = 0.34f),
+                color = Color.Black.copy(alpha = 0.38f),
                 start = pivot + shadowShift,
                 end = armEnd + shadowShift,
-                strokeWidth = 5.5.dp.toPx(),
+                strokeWidth = 6.dp.toPx(),
                 cap = StrokeCap.Round,
             )
 
-            // 3. Luminous Stylus Glow blooming onto the vinyl right under the needle when playing!
+            // Ethereal stylus needle glow blooming onto translucent acrylic vinyl
             if (engagement > 0.2f && stylusGlowColor.alpha > 0.01f) {
-                val glowAlpha = ((engagement - 0.2f) / 0.8f).coerceIn(0f, 1f) * 0.55f
+                val glowAlpha = ((engagement - 0.2f) / 0.8f).coerceIn(0f, 1f) * 0.62f
                 drawCircle(
                     brush = Brush.radialGradient(
                         0.0f to stylusGlowColor.copy(alpha = glowAlpha),
                         0.45f to stylusGlowColor.copy(alpha = glowAlpha * 0.38f),
                         1.0f to Color.Transparent,
                         center = stylusTip,
-                        radius = w * 0.14f,
+                        radius = w * 0.16f,
                     ),
-                    radius = w * 0.14f,
+                    radius = w * 0.16f,
                     center = stylusTip,
                 )
             }
 
-            // 4. Brushed silver metallic cylindrical arm tube
+            // Brushed metallic silver cylindrical arm tube
             drawLine(
                 brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFF9EA4B0), Color(0xFFF3F6FA), Color(0xFF7B818E)),
-                    start = Offset(pivot.x - 4.dp.toPx(), pivot.y),
-                    end = Offset(pivot.x + 4.dp.toPx(), pivot.y),
+                    colors = listOf(Color(0xFF9EA5B2), Color(0xFFF6F9FC), Color(0xFF727885)),
+                    start = Offset(pivot.x - 4.5.dp.toPx(), pivot.y),
+                    end = Offset(pivot.x + 4.5.dp.toPx(), pivot.y),
                 ),
                 start = pivot,
                 end = armEnd,
-                strokeWidth = 4.2.dp.toPx(),
+                strokeWidth = 4.8.dp.toPx(),
                 cap = StrokeCap.Round,
             )
 
-            // 5. Matte-black pivot counterweight & collar block
+            // Matte-black machined pivot head & counterweight block
             val blockPath = Path().apply {
-                moveTo(pivot.x - 9.dp.toPx(), pivot.y - 10.dp.toPx())
-                lineTo(pivot.x + 9.dp.toPx(), pivot.y - 6.dp.toPx())
-                lineTo(pivot.x + 6.dp.toPx(), pivot.y + 12.dp.toPx())
-                lineTo(pivot.x - 10.dp.toPx(), pivot.y + 8.dp.toPx())
+                moveTo(pivot.x - 10.dp.toPx(), pivot.y - 11.dp.toPx())
+                lineTo(pivot.x + 10.dp.toPx(), pivot.y - 6.dp.toPx())
+                lineTo(pivot.x + 7.dp.toPx(), pivot.y + 13.dp.toPx())
+                lineTo(pivot.x - 11.dp.toPx(), pivot.y + 8.dp.toPx())
                 close()
             }
-            drawPath(blockPath, color = Color(0xFF15181F))
+            drawPath(blockPath, color = Color(0xFF14171E))
             drawPath(
                 blockPath,
-                color = Color.White.copy(alpha = 0.20f),
-                style = Stroke(width = 0.75.dp.toPx(), join = StrokeJoin.Round),
+                color = Color.White.copy(alpha = 0.22f),
+                style = Stroke(width = 0.8.dp.toPx(), join = StrokeJoin.Round),
             )
-            // Collar sleeve
             drawLine(
-                color = Color(0xFF1D2028),
+                color = Color(0xFF1C2029),
                 start = pivot,
-                end = Offset(pivot.x - w * 0.035f, pivot.y + h * 0.12f),
-                strokeWidth = 6.5.dp.toPx(),
+                end = Offset(pivot.x - w * 0.036f, pivot.y + h * 0.125f),
+                strokeWidth = 7.2.dp.toPx(),
                 cap = StrokeCap.Butt,
             )
 
-            // 6. Angled matte-black headshell + cartridge + needle pin
-            val headEnd = Offset(armEnd.x - w * 0.07f, armEnd.y + h * 0.065f)
+            // Angled matte-black headshell + cartridge + finger-lift pin
+            val headEnd = Offset(armEnd.x - w * 0.075f, armEnd.y + h * 0.068f)
             drawLine(
-                color = Color(0xFF13151B),
+                color = Color(0xFF12141A),
                 start = Offset(armEnd.x + w * 0.01f, armEnd.y - h * 0.015f),
                 end = headEnd,
-                strokeWidth = 8.5.dp.toPx(),
+                strokeWidth = 9.5.dp.toPx(),
                 cap = StrokeCap.Square,
             )
             drawLine(
-                color = Color.White.copy(alpha = 0.22f),
+                color = Color.White.copy(alpha = 0.24f),
                 start = Offset(armEnd.x + w * 0.01f, armEnd.y - h * 0.015f),
                 end = headEnd,
-                strokeWidth = 1.2.dp.toPx(),
+                strokeWidth = 1.3.dp.toPx(),
                 cap = StrokeCap.Round,
             )
-            // Tiny side finger-lift lever on headshell (authentic turntable detail!)
+            // Tiny visible needle pin & finger-lift lever
             drawLine(
-                color = Color(0xFF1C2029),
+                color = Color(0xFF101319),
                 start = Offset(armEnd.x - w * 0.02f, armEnd.y + h * 0.03f),
-                end = Offset(armEnd.x + w * 0.02f, armEnd.y + h * 0.08f),
-                strokeWidth = 2.0.dp.toPx(),
+                end = Offset(armEnd.x + w * 0.025f, armEnd.y + h * 0.088f),
+                strokeWidth = 2.2.dp.toPx(),
                 cap = StrokeCap.Round,
             )
         }

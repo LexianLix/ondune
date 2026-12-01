@@ -1012,7 +1012,7 @@ fun SettingsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "Ondune · 音潋  v0.5.0-alpha.1",
+                        text = "Ondune · 音潋  v0.5.0-alpha.2",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = palette.textPrimary,
                     )

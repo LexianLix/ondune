@@ -157,6 +157,10 @@ class OnduneAppViewModel @Inject constructor(
                 desktopLyricsOverlay.updateLyrics(cur.songMid, cur.data, offset)
             }
         }
+        // Pre-warm 3D CD Shelf recommended stack silently in background for 0ms instant open!
+        viewModelScope.launch {
+            loadCdShelfSource(0)
+        }
     }
 
     fun isSongLiked(song: Song): Boolean = _likedOverrides.value[song.mid] ?: song.isLiked

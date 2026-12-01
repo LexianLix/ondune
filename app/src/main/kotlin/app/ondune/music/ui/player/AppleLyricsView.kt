@@ -229,33 +229,59 @@ fun AppleLyricsView(
         ) {
             val density = LocalDensity.current
             val viewportHeightPx = with(density) { maxHeight.toPx() }
-            val targetCenterY = viewportHeightPx * if (compactEmbedded) 0.46f else 0.40f
-            val topPadDp = if (compactEmbedded) (maxHeight * 0.28f).coerceIn(48.dp, 120.dp) else (maxHeight * 0.34f).coerceIn(110.dp, 220.dp)
-            val bottomPadDp = if (compactEmbedded) (maxHeight * 0.36f).coerceIn(72.dp, 160.dp) else (maxHeight * 0.56f).coerceIn(200.dp, 380.dp)
+            // Set top/bottom padding to ~46%/50% of the actual viewport height so even the first & last
+            // lines can rest dead-center in both tall Portrait and compact Landscape viewports!
+            val topPadDp = (maxHeight * 0.44f).coerceAtLeast(36.dp)
+            val bottomPadDp = (maxHeight * 0.50f).coerceAtLeast(48.dp)
+            val topPadPx = with(density) { topPadDp.toPx() }
+            var centeredSongMid by remember { mutableStateOf<String?>(null) }
 
-            // Instant, silky spring centering whenever activeIndex advances or user resumes auto-scroll
-            LaunchedEffect(activeIndex, userPausedAutoScroll, lines.size, viewportHeightPx) {
+            // Exact LazyColumn centering in viewport coordinates:
+            // Note: visibleItem.offset is measured from `viewportStartOffset` (= -beforeContentPadding),
+            // so the true vertical center of the viewport in item-offset coordinates is:
+            //   vpStart + (vpEnd - vpStart) * 0.48f
+            LaunchedEffect(activeIndex, userPausedAutoScroll, lines.size, viewportHeightPx, lyricsState.songMid) {
                 if (activeIndex < 0 || lines.isEmpty() || userPausedAutoScroll) return@LaunchedEffect
                 val targetItem = activeIndex + if (isIntroWaiting) 1 else 0
                 val totalCount = listState.layoutInfo.totalItemsCount
                 if (targetItem !in 0 until totalCount) return@LaunchedEffect
 
-                val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetItem }
+                val layoutInfo = listState.layoutInfo
+                val vpStart = layoutInfo.viewportStartOffset.toFloat()
+                val vpEnd = layoutInfo.viewportEndOffset.toFloat()
+                val vpSpan = (vpEnd - vpStart).coerceAtLeast(viewportHeightPx)
+                // Place active line right at true vertical center (47% from top — ideal optical balance!)
+                val targetCenterInOffsetCoords = vpStart + vpSpan * 0.47f
+                val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetItem }
+                val isFirstCenterForSong = centeredSongMid != lyricsState.songMid
+
                 runCatching {
                     if (visibleItem != null) {
-                        val itemCenterY = visibleItem.offset + visibleItem.size / 2f
-                        val delta = itemCenterY - targetCenterY
-                        if (abs(delta) > 4f) {
+                        val itemCenterInOffsetCoords = visibleItem.offset + visibleItem.size / 2f
+                        val delta = itemCenterInOffsetCoords - targetCenterInOffsetCoords
+                        if (isFirstCenterForSong) {
+                            centeredSongMid = lyricsState.songMid
+                            if (abs(delta) > 2f) {
+                                listState.scrollToItem(
+                                    index = targetItem,
+                                    scrollOffset = (visibleItem.size / 2f - (vpSpan * 0.47f - topPadPx)).toInt(),
+                                )
+                            }
+                        } else if (abs(delta) > 3f) {
                             listState.animateScrollBy(
                                 value = delta,
-                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 210f),
+                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 220f),
                             )
                         }
                     } else {
-                        listState.animateScrollToItem(
-                            index = targetItem,
-                            scrollOffset = -(viewportHeightPx * 0.34f).toInt(),
-                        )
+                        // Because topPadDp == 44% of viewportHeight, scrollOffset = 0 places the item's top at 44%
+                        // (so its center lands right around 47% dead-center!).
+                        if (isFirstCenterForSong) {
+                            centeredSongMid = lyricsState.songMid
+                            listState.scrollToItem(index = targetItem, scrollOffset = 0)
+                        } else {
+                            listState.animateScrollToItem(index = targetItem, scrollOffset = 0)
+                        }
                     }
                 }
             }
@@ -486,9 +512,9 @@ private fun AppleLyricLineItem(
     val blurRadius by animateDpAsState(
         targetValue = when {
             !enableDepthBlur || isActive -> 0.dp
-            distanceFromActive == 1 -> 1.4.dp
-            distanceFromActive == 2 -> 2.6.dp
-            else -> 3.6.dp
+            distanceFromActive == 1 -> 0.5.dp
+            distanceFromActive == 2 -> 1.3.dp
+            else -> 2.2.dp
         },
         label = "lyricBlur",
     )

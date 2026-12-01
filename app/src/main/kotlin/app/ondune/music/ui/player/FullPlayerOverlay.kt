@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -234,15 +235,15 @@ fun FullPlayerOverlay(
                     motionQuality = motionQuality,
                     modifier = Modifier.fillMaxSize(),
                 )
-                // Studio charcoal-slate matte gradient so the translucent liquid vinyl & stylus glow pop vividly
+                // Studio graphite gallery gradient (calibrated to Image 2 contrast so translucent acrylic vinyl pops!)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.radialGradient(
-                                0.0f to Color(0xAA2A2D34),
-                                0.58f to Color(0xC91C1E24),
-                                1.0f to Color(0xEB111318),
+                                0.0f to Color(0x8A4E525A),
+                                0.48f to Color(0xBD292C33),
+                                1.0f to Color(0xE816181D),
                             ),
                         ),
                 )
@@ -252,7 +253,8 @@ fun FullPlayerOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding(),
+                    .navigationBarsPadding()
+                    .displayCutoutPadding(),
             ) {
                 // Ultra-clean borderless top bar (drag down anywhere on header to dismiss)
                 Box(
@@ -560,33 +562,47 @@ private fun PortraitVinylStage(
     onOpenCommentsSheet: () -> Unit,
     onOpenMoreSheet: () -> Unit,
 ) {
+    val swipeShift = remember { Animatable(0f) }
+    val swipeScope = rememberCoroutineScope()
     var swipeDragX by remember { mutableFloatStateOf(0f) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 6.dp),
+            .padding(top = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.weight(0.6f))
+        Spacer(Modifier.weight(0.35f))
 
-        // THE SOLE SIGNATURE STAGE: Image 2 Interlocking Sleeve + Translucent Liquid Vinyl + Mechanical Tonearm
+        // THE SOLE SIGNATURE STAGE: Edge-to-edge HUGE Image-2 Interlocking Sleeve + Translucent Liquid Vinyl + Tonearm
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
+                .graphicsLayer { translationX = swipeShift.value }
                 .pointerInput(song.mid) {
                     detectHorizontalDragGestures(
                         onDragStart = { swipeDragX = 0f },
                         onDragEnd = {
-                            when {
-                                swipeDragX < -120f -> onSkipNext()
-                                swipeDragX > 120f -> onSkipPrevious()
-                            }
+                            val d = swipeDragX
                             swipeDragX = 0f
+                            swipeScope.launch {
+                                when {
+                                    d < -95f -> onSkipNext()
+                                    d > 95f -> onSkipPrevious()
+                                }
+                                swipeShift.animateTo(0f, OnduneSprings.Snappy)
+                            }
                         },
-                        onDragCancel = { swipeDragX = 0f },
-                        onHorizontalDrag = { _, dragAmount -> swipeDragX += dragAmount },
+                        onDragCancel = {
+                            swipeDragX = 0f
+                            swipeScope.launch { swipeShift.animateTo(0f, OnduneSprings.Snappy) }
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            swipeDragX += dragAmount
+                            swipeScope.launch {
+                                swipeShift.snapTo((swipeDragX * 0.34f).coerceIn(-68f, 68f))
+                            }
+                        },
                     )
                 },
             contentAlignment = Alignment.Center,
@@ -597,11 +613,11 @@ private fun PortraitVinylStage(
                 isPlaying = playback.isPlaying,
                 richMotion = richMotion,
                 onTogglePlayPause = onTogglePlayPause,
-                modifier = Modifier.fillMaxWidth(0.98f),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
 
-        Spacer(Modifier.weight(0.55f))
+        Spacer(Modifier.weight(0.45f))
 
         // Borderless Song Title + Artist + Heart
         Row(
