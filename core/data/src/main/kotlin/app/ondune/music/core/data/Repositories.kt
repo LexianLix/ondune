@@ -48,13 +48,35 @@ interface SearchRepository {
 
 interface MultiPlatformRepository {
     val netEaseState: StateFlow<AuthState>
+    val kuGouState: StateFlow<AuthState>
+    val kuWoState: StateFlow<AuthState>
+    val ximalayaState: StateFlow<AuthState>
     val localPlaylists: StateFlow<List<LocalPlaylist>>
+    val podcastFeeds: StateFlow<List<PodcastFeed>>
+
     suspend fun loginNetEaseWithCookie(cookie: String): UserProfile
     suspend fun refreshNetEase(): UserProfile
     suspend fun signOutNetEase()
+    suspend fun loginKuGouWithCookie(cookie: String): UserProfile
+    suspend fun signOutKuGou()
+    suspend fun loginKuWoWithCookie(cookie: String): UserProfile
+    suspend fun signOutKuWo()
+    suspend fun loginXimalayaWithCookie(cookie: String): UserProfile
+    suspend fun signOutXimalaya()
+
     suspend fun importPlaylistFromShareText(input: String): Playlist
     suspend fun createLocalPlaylist(title: String): Playlist
     suspend fun deleteLocalPlaylist(id: String)
+
+    suspend fun subscribePodcast(urlOrText: String): PodcastFeed
+    suspend fun refreshPodcast(feedId: String): PodcastFeed
+    suspend fun unsubscribePodcast(feedId: String)
+    suspend fun importOpml(opmlXml: String): Int
+    fun exportOpml(): String
+    suspend fun searchPodcastDirectory(query: String): List<PodcastDirectoryItem>
+    suspend fun searchXimalayaAudiobooks(query: String): List<PodcastDirectoryItem>
+    suspend fun hotXimalayaAudiobooks(): List<PodcastDirectoryItem>
+    suspend fun subscribeXimalayaAlbum(albumId: String): PodcastFeed
 }
 
 interface LibraryRepository {

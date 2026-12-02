@@ -293,6 +293,26 @@ class OnduneAppViewModel @Inject constructor(
         }
     }
 
+    fun seekBy(deltaMs: Long) {
+        viewModelScope.launch {
+            runCatching { player.seekBy(deltaMs) }
+        }
+    }
+
+    fun setSkipSilence(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { player.setSkipSilence(enabled) }
+                .onSuccess { emitMessage(if (enabled) "已开启跳过静音" else "已关闭跳过静音") }
+        }
+    }
+
+    fun setSleepEndOfTrack(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { player.setSleepEndOfTrack(enabled) }
+                .onSuccess { emitMessage(if (enabled) "将在本集/本首播完后自动停止" else "已取消播完停止") }
+        }
+    }
+
     fun skipNext() {
         viewModelScope.launch { runCatching { player.skipNext() } }
     }

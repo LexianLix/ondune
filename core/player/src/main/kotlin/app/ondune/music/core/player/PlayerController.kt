@@ -16,6 +16,7 @@ interface PlayerController {
     suspend fun play()
     suspend fun pause()
     suspend fun seekTo(positionMs: Long)
+    suspend fun seekBy(deltaMs: Long)
     suspend fun skipNext()
     suspend fun skipPrevious()
     suspend fun seekToQueueIndex(index: Int)
@@ -26,8 +27,10 @@ interface PlayerController {
     suspend fun setShuffle(enabled: Boolean)
     suspend fun setQuality(quality: AudioQuality)
     suspend fun setSpeed(speed: Float)
+    suspend fun setSkipSilence(enabled: Boolean)
     suspend fun equalizerPresets(): List<EqualizerPreset>
     suspend fun setEqualizerPreset(id: Int?)
     suspend fun setLoudnessLeveling(enabled: Boolean)
     suspend fun setSleepTimer(durationMs: Long?)
+    suspend fun setSleepEndOfTrack(enabled: Boolean)
 }

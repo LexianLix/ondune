@@ -3,11 +3,15 @@ package app.ondune.music.core.data
 import android.content.Context
 import androidx.room.Room
 import app.ondune.music.core.network.Gateway
+import app.ondune.music.core.network.KuGouApi
+import app.ondune.music.core.network.KuWoApi
 import app.ondune.music.core.network.LoginProtocol
 import app.ondune.music.core.network.NetEaseApi
+import app.ondune.music.core.network.PodcastRssApi
 import app.ondune.music.core.network.PublicWebApi
 import app.ondune.music.core.network.ShareLinkParser
 import app.ondune.music.core.network.StreamProtocol
+import app.ondune.music.core.network.XimalayaApi
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -60,6 +64,10 @@ internal object DataModule {
     @Provides @Singleton fun login(http: OkHttpClient, gateway: Gateway) = LoginProtocol(http, gateway)
     @Provides @Singleton fun audio(gateway: Gateway) = StreamProtocol(gateway)
     @Provides @Singleton fun netEase(http: OkHttpClient) = NetEaseApi(http)
+    @Provides @Singleton fun kuGou(http: OkHttpClient) = KuGouApi(http)
+    @Provides @Singleton fun kuWo(http: OkHttpClient) = KuWoApi(http)
+    @Provides @Singleton fun podcastRss(http: OkHttpClient) = PodcastRssApi(http)
+    @Provides @Singleton fun ximalaya(http: OkHttpClient) = XimalayaApi(http)
     @Provides @Singleton fun shareParser(http: OkHttpClient) = ShareLinkParser(http)
 }
 

@@ -53,6 +53,10 @@ data class Song(
     val sourceType: Int = 0,
     val source: AudioSource = AudioSource.QQ_MUSIC,
     val contentKind: ContentKind = ContentKind.MUSIC,
+    val streamUrl: String? = null,
+    val showNotes: String = "",
+    val publishedAtMs: Long = 0L,
+    val feedId: String? = null,
 )
 data class Playlist(
     val id: String,
@@ -87,6 +91,35 @@ data class LocalPlaylist(
         source = source,
     )
 }
+
+@Serializable
+data class PodcastFeed(
+    val id: String,
+    val title: String,
+    val author: String = "",
+    val coverUrl: String? = null,
+    val description: String = "",
+    val rssUrl: String = "",
+    val source: AudioSource = AudioSource.PODCAST_RSS,
+    val contentKind: ContentKind = ContentKind.PODCAST,
+    val episodes: List<Song> = emptyList(),
+    val updatedAtMs: Long = 0L,
+)
+
+data class PodcastDirectoryItem(
+    val id: String,
+    val title: String,
+    val author: String,
+    val coverUrl: String? = null,
+    val feedUrl: String,
+    val genre: String = "",
+    val source: AudioSource = AudioSource.PODCAST_RSS,
+)
+
+data class ChapterMarker(
+    val title: String,
+    val startMs: Long,
+)
 data class UserProfile(val id: String, val name: String, val avatarUrl: String? = null)
 data class Comment(
     val id: String,

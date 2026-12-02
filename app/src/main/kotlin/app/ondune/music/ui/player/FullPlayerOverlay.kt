@@ -102,6 +102,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Forward30
+import androidx.compose.material.icons.rounded.Replay10
+import app.ondune.music.core.model.ChapterMarker
+import app.ondune.music.core.model.ContentKind
 import app.ondune.music.core.model.PlaybackState
 import app.ondune.music.core.model.RepeatMode
 import app.ondune.music.core.model.Song
@@ -157,6 +163,7 @@ fun FullPlayerOverlay(
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onSeekBy: (Long) -> Unit = {},
     onToggleLike: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
@@ -330,6 +337,7 @@ fun FullPlayerOverlay(
 
                             MinimalModeTabs(
                                 current = FullPlayerPageMode.entries[pagerState.currentPage],
+                                isLongForm = song.contentKind != ContentKind.MUSIC,
                                 onSelect = { mode ->
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch { pagerState.animateScrollToPage(mode.ordinal) }
@@ -372,6 +380,7 @@ fun FullPlayerOverlay(
                                     onSkipNext = onSkipNext,
                                     onSkipPrevious = onSkipPrevious,
                                     onSeekTo = onSeekTo,
+                                    onSeekBy = onSeekBy,
                                     onToggleLike = onToggleLike,
                                     onToggleShuffle = onToggleShuffle,
                                     onCycleRepeat = onCycleRepeat,
@@ -418,6 +427,7 @@ fun FullPlayerOverlay(
                                         }
                                     },
                                     onSeekTo = onSeekTo,
+                                    onSeekBy = onSeekBy,
                                     onToggleShuffle = onToggleShuffle,
                                     onCycleRepeat = onCycleRepeat,
                                     onOpenQualitySheet = onOpenQualitySheet,
@@ -471,28 +481,36 @@ fun FullPlayerOverlay(
                                 }
 
                                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    AppleLyricsView(
-                                        lyricsState = lyricsState,
-                                        positionMsFlow = positionMsFlow,
-                                        isPlaying = playback.isPlaying,
-                                        playbackSpeed = playback.speed,
-                                        lyricOffsetMs = lyricOffsetMs,
-                                        showTranslation = showTranslation,
-                                        showRomanization = showRomanization,
-                                        motionQuality = motionQuality,
-                                        lyricAlign = lyricAlign,
-                                        lyricFontScale = lyricFontScale,
-                                        onSeekTo = onSeekTo,
-                                        onToggleTranslation = onToggleTranslation,
-                                        onToggleRomanization = onToggleRomanization,
-                                        onCycleAlign = onCycleLyricAlign,
-                                        onCycleFontScale = onCycleLyricFontScale,
-                                        onAdjustOffset = onAdjustLyricOffset,
-                                        onResetOffset = onResetLyricOffset,
-                                        onOpenPoster = { idx -> posterInitialIndex = idx },
-                                        onRetry = onRetryLyrics,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                    if (song.contentKind != ContentKind.MUSIC) {
+                                        ShowNotesAndChaptersView(
+                                            song = song,
+                                            positionMsFlow = positionMsFlow,
+                                            onSeekTo = onSeekTo,
+                                        )
+                                    } else {
+                                        AppleLyricsView(
+                                            lyricsState = lyricsState,
+                                            positionMsFlow = positionMsFlow,
+                                            isPlaying = playback.isPlaying,
+                                            playbackSpeed = playback.speed,
+                                            lyricOffsetMs = lyricOffsetMs,
+                                            showTranslation = showTranslation,
+                                            showRomanization = showRomanization,
+                                            motionQuality = motionQuality,
+                                            lyricAlign = lyricAlign,
+                                            lyricFontScale = lyricFontScale,
+                                            onSeekTo = onSeekTo,
+                                            onToggleTranslation = onToggleTranslation,
+                                            onToggleRomanization = onToggleRomanization,
+                                            onCycleAlign = onCycleLyricAlign,
+                                            onCycleFontScale = onCycleLyricFontScale,
+                                            onAdjustOffset = onAdjustLyricOffset,
+                                            onResetOffset = onResetLyricOffset,
+                                            onOpenPoster = { idx -> posterInitialIndex = idx },
+                                            onRetry = onRetryLyrics,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
                                 }
 
                                 BorderlessTransportDeck(
@@ -503,6 +521,7 @@ fun FullPlayerOverlay(
                                     onSkipNext = onSkipNext,
                                     onSkipPrevious = onSkipPrevious,
                                     onSeekTo = onSeekTo,
+                                    onSeekBy = onSeekBy,
                                     onToggleShuffle = onToggleShuffle,
                                     onCycleRepeat = onCycleRepeat,
                                     onOpenQualitySheet = onOpenQualitySheet,
@@ -558,6 +577,7 @@ private fun PortraitVinylStage(
     onOpenLyrics: () -> Unit,
     onNavigateArtist: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onSeekBy: (Long) -> Unit = {},
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onOpenQualitySheet: () -> Unit,
@@ -659,6 +679,7 @@ private fun PortraitVinylStage(
             onSkipNext = onSkipNext,
             onSkipPrevious = onSkipPrevious,
             onSeekTo = onSeekTo,
+            onSeekBy = onSeekBy,
             onToggleShuffle = onToggleShuffle,
             onCycleRepeat = onCycleRepeat,
             onOpenQualitySheet = onOpenQualitySheet,
@@ -686,6 +707,7 @@ private fun LandscapeVinylStudioStage(
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onSeekBy: (Long) -> Unit = {},
     onToggleLike: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
@@ -909,11 +931,12 @@ private fun InlineActiveLyricPreview(
 @Composable
 private fun MinimalModeTabs(
     current: FullPlayerPageMode,
+    isLongForm: Boolean = false,
     onSelect: (FullPlayerPageMode) -> Unit,
 ) {
     val items = listOf(
         FullPlayerPageMode.TURNTABLE to "唱片",
-        FullPlayerPageMode.LYRICS to "歌词",
+        FullPlayerPageMode.LYRICS to if (isLongForm) "章节" else "歌词",
         FullPlayerPageMode.QUEUE to "队列",
     )
     Row(
@@ -968,6 +991,7 @@ private fun BorderlessTransportDeck(
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onSeekBy: (Long) -> Unit = {},
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onOpenQualitySheet: () -> Unit,
@@ -976,6 +1000,7 @@ private fun BorderlessTransportDeck(
     onOpenMoreSheet: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val isLongForm = playback.song?.contentKind != null && playback.song?.contentKind != ContentKind.MUSIC
     val positionMs by positionMsFlow.collectAsStateWithLifecycle()
     val durationMs = playback.durationMs.coerceAtLeast(1L)
     var scrubbing by remember { mutableStateOf(false) }
@@ -1023,17 +1048,30 @@ private fun BorderlessTransportDeck(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            QuietIconAction(
-                icon = Icons.Rounded.Shuffle,
-                contentDescription = "随机播放",
-                tint = if (playback.shuffle) Color.White else Color.White.copy(alpha = 0.42f),
-                activeDot = playback.shuffle,
-                iconSize = 21.dp,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleShuffle()
-                },
-            )
+            if (isLongForm) {
+                QuietIconAction(
+                    icon = Icons.Rounded.Replay10,
+                    contentDescription = "快退 15 秒",
+                    tint = Color.White.copy(alpha = 0.88f),
+                    iconSize = 24.dp,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSeekBy(-15_000L)
+                    },
+                )
+            } else {
+                QuietIconAction(
+                    icon = Icons.Rounded.Shuffle,
+                    contentDescription = "随机播放",
+                    tint = if (playback.shuffle) Color.White else Color.White.copy(alpha = 0.42f),
+                    activeDot = playback.shuffle,
+                    iconSize = 21.dp,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleShuffle()
+                    },
+                )
+            }
             QuietIconAction(
                 icon = Icons.Rounded.SkipPrevious,
                 contentDescription = "上一首",
@@ -1093,23 +1131,36 @@ private fun BorderlessTransportDeck(
                 },
             )
 
-            val repeatIcon = if (playback.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
-            QuietIconAction(
-                icon = repeatIcon,
-                contentDescription = "循环模式",
-                tint = if (playback.repeatMode != RepeatMode.OFF) Color.White else Color.White.copy(alpha = 0.42f),
-                activeDot = playback.repeatMode != RepeatMode.OFF,
-                iconSize = 21.dp,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onCycleRepeat()
-                },
-            )
+            if (isLongForm) {
+                QuietIconAction(
+                    icon = Icons.Rounded.Forward30,
+                    contentDescription = "快进 30 秒",
+                    tint = Color.White.copy(alpha = 0.88f),
+                    iconSize = 24.dp,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSeekBy(30_000L)
+                    },
+                )
+            } else {
+                val repeatIcon = if (playback.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
+                QuietIconAction(
+                    icon = repeatIcon,
+                    contentDescription = "循环模式",
+                    tint = if (playback.repeatMode != RepeatMode.OFF) Color.White else Color.White.copy(alpha = 0.42f),
+                    activeDot = playback.repeatMode != RepeatMode.OFF,
+                    iconSize = 21.dp,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCycleRepeat()
+                    },
+                )
+            }
         }
 
         if (!compact) {
             Spacer(Modifier.height(14.dp))
-            // Orderly 4-item evenly aligned utility footer (Quality · DSP · Comments · More)
+            // Orderly 4-item evenly aligned utility footer (Quality/Speed · DSP · Comments · More)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1122,21 +1173,25 @@ private fun BorderlessTransportDeck(
                         .width(64.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.10f))
-                        .applePressable(pressedScale = 0.90f, onClick = onOpenQualitySheet)
+                        .applePressable(
+                            pressedScale = 0.90f,
+                            onClick = if (isLongForm) onOpenAudioFxSheet else onOpenQualitySheet,
+                        )
                         .padding(vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = playback.quality.shortLabel,
+                        text = if (isLongForm) "${playback.speed}x" else playback.quality.shortLabel,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp),
                         color = Color.White.copy(alpha = 0.86f),
                     )
                 }
+                val fxActive = playback.equalizerPreset != null || playback.skipSilence || playback.sleepEndOfTrack
                 QuietIconAction(
                     icon = Icons.Rounded.GraphicEq,
-                    contentDescription = "32-bit DSP 音效",
-                    tint = if (playback.equalizerPreset != null) Color.White else Color.White.copy(alpha = 0.68f),
-                    activeDot = playback.equalizerPreset != null,
+                    contentDescription = "音效与播客控制",
+                    tint = if (fxActive) Color.White else Color.White.copy(alpha = 0.68f),
+                    activeDot = fxActive,
                     iconSize = 21.dp,
                     onClick = onOpenAudioFxSheet,
                 )
@@ -1360,6 +1415,97 @@ private fun PlayerQueueView(
                     },
                 )
             }
+        }
+    }
+}
+
+private val showNoteChapterRegex = Regex("""(?m)^\s*[\[【(]?(\d{1,2}:\d{2}(?::\d{2})?)[\]】)]?\s*[-—:：\s]*([^\r\n]{2,90})$""")
+
+private fun parseShowNoteChapters(notes: String): List<ChapterMarker> {
+    if (notes.isBlank()) return emptyList()
+    return showNoteChapterRegex.findAll(notes).mapNotNull { m ->
+        val parts = m.groupValues[1].split(':').mapNotNull { it.toLongOrNull() }
+        val ms = when (parts.size) {
+            2 -> (parts[0] * 60 + parts[1]) * 1000L
+            3 -> (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000L
+            else -> return@mapNotNull null
+        }
+        val title = m.groupValues[2].trim()
+        if (title.isBlank()) null else ChapterMarker(title = title, startMs = ms)
+    }.distinctBy { it.startMs }.sortedBy { it.startMs }.toList()
+}
+
+@Composable
+private fun ShowNotesAndChaptersView(
+    song: Song,
+    positionMsFlow: StateFlow<Long>,
+    onSeekTo: (Long) -> Unit,
+) {
+    val positionMs by positionMsFlow.collectAsStateWithLifecycle()
+    val haptic = LocalHapticFeedback.current
+    val chapters = remember(song.mid, song.showNotes) { parseShowNoteChapters(song.showNotes) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        if (chapters.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "时间轴章节 · ${chapters.size} 节",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White.copy(alpha = 0.92f),
+                )
+                chapters.forEachIndexed { idx, ch ->
+                    val nextStart = chapters.getOrNull(idx + 1)?.startMs ?: Long.MAX_VALUE
+                    val active = positionMs in ch.startMs until nextStart
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = if (active) 0.16f else 0.07f))
+                            .applePressable(pressedScale = 0.97f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSeekTo(ch.startMs)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = formatDurationMs(ch.startMs),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (active) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.62f),
+                        )
+                        Text(
+                            text = ch.title,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                            ),
+                            color = Color.White.copy(alpha = if (active) 0.98f else 0.80f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "节目简介 (Show Notes)",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = Color.White.copy(alpha = 0.92f),
+            )
+            Text(
+                text = song.showNotes.ifBlank { "暂无节目简介，可在下方工具栏开启跳过静音、3.0x 倍速或播完本集自动停止。" },
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
+                color = Color.White.copy(alpha = 0.78f),
+            )
         }
     }
 }

@@ -64,18 +64,23 @@ internal class MediaPlayer @Inject constructor(
     override val dspTelemetry = mutableDspTelemetry.asStateFlow()
     private var quality = AudioQuality.STANDARD_128
     private var deadline: Long? = null
+    private var sleepEndOfTrack = false
+    private var skipSilenceEnabled = false
     private var requestedPreset: Int? = dspProcessor.currentPresetId()
     private var error: PlaybackFailure? = null
     private var queueContext: Pair<Boolean, String?>? = null
     private var inProgress = false
     private val commands = Mutex()
 
-    private val http = client.newBuilder().connectTimeout(12, TimeUnit.SECONDS)
+    private val http = client.newBuilder()
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .addNetworkInterceptor { chain ->
             val request = chain.request()
             val range = request.header("Range")?.substringAfter("bytes=")?.substringBefore('-')?.toLongOrNull()
             val reply = chain.proceed(request)
-            if (range != null && range > 0 &&
+            if (range != null && range > 0 && reply.code !in 300..399 &&
                 (reply.code != 206 || reply.header("Content-Range")?.startsWith("bytes $range-") != true)) {
                 reply.close()
                 throw IOException("The CDN did not honor the media range request")
@@ -206,6 +211,13 @@ internal class MediaPlayer @Inject constructor(
         engine.seekTo(if (duration > 0) positionMs.coerceIn(0, duration) else positionMs.coerceAtLeast(0))
     }
 
+    override suspend fun seekBy(deltaMs: Long) = onMain {
+        val target = engine.currentPosition + deltaMs
+        val duration = duration()
+        engine.seekTo(if (duration > 0) target.coerceIn(0, duration) else target.coerceAtLeast(0))
+        publish()
+    }
+
     override suspend fun skipNext() = onMain { engine.seekToNextMediaItem() }
     override suspend fun skipPrevious() = onMain { engine.seekToPreviousMediaItem() }
     override suspend fun seekToQueueIndex(index: Int) = onMain {
@@ -284,8 +296,14 @@ internal class MediaPlayer @Inject constructor(
     }
 
     override suspend fun setSpeed(speed: Float) = onMain {
-        require(speed in .5f..2f)
+        require(speed in .5f..3.0f)
         engine.setPlaybackSpeed(speed)
+    }
+
+    override suspend fun setSkipSilence(enabled: Boolean) = onMain {
+        skipSilenceEnabled = enabled
+        engine.skipSilenceEnabled = enabled
+        publish()
     }
 
     override suspend fun equalizerPresets(): List<EqualizerPreset> = OnduneDspAudioProcessor.BUILTIN_PRESETS
@@ -309,7 +327,14 @@ internal class MediaPlayer @Inject constructor(
 
     override suspend fun setSleepTimer(durationMs: Long?) = onMain {
         require(durationMs == null || durationMs in 1L..86_400_000L)
+        if (durationMs != null) sleepEndOfTrack = false
         deadline = durationMs?.let { SystemClock.elapsedRealtime() + it }
+        publish()
+    }
+
+    override suspend fun setSleepEndOfTrack(enabled: Boolean) = onMain {
+        sleepEndOfTrack = enabled
+        if (enabled) deadline = null
         publish()
     }
 
@@ -324,6 +349,11 @@ internal class MediaPlayer @Inject constructor(
         if (oldPosition.mediaItem?.mediaId != newPosition.mediaItem?.mediaId) {
             val previous = oldPosition.mediaItem?.song()
             if (previous != null) save(previous, if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) 0 else oldPosition.positionMs)
+            if (sleepEndOfTrack && reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                sleepEndOfTrack = false
+                engine.pause()
+                publish()
+            }
         }
     }
 
@@ -361,8 +391,8 @@ internal class MediaPlayer @Inject constructor(
                 Player.REPEAT_MODE_ALL -> RepeatMode.ALL
                 else -> RepeatMode.OFF
             },
-            engine.shuffleModeEnabled, quality, engine.playbackParameters.speed, remaining(),
-            requestedPreset, error,
+            engine.shuffleModeEnabled, quality, engine.playbackParameters.speed, skipSilenceEnabled, remaining(),
+            sleepEndOfTrack, requestedPreset, error,
         )
     }
 

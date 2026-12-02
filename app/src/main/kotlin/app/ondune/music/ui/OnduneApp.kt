@@ -349,6 +349,7 @@ fun OnduneApp(
                                 onOpenCdShelf = { openCdShelf(source = if (playback.queue.size >= 4) 2 else 0, byLandscape = false) },
                                 onOpenSearch = { navController.navigate("search") },
                                 onOpenAccount = { navController.navigate("account") },
+                                onMessage = appViewModel::emitMessage,
                                 onToggleThemeWithReveal = { origin ->
                                     val snap = captureViewSnapshot(rootView)
                                     val next = if (palette.isDark) AppThemeMode.LIGHT else AppThemeMode.DARK
@@ -659,6 +660,7 @@ fun OnduneApp(
                 onSkipNext = appViewModel::skipNext,
                 onSkipPrevious = appViewModel::skipPrevious,
                 onSeekTo = appViewModel::seekTo,
+                onSeekBy = appViewModel::seekBy,
                 onToggleLike = { currentSong?.let(appViewModel::toggleLike) },
                 onToggleShuffle = appViewModel::toggleShuffle,
                 onCycleRepeat = appViewModel::cycleRepeatMode,
@@ -787,6 +789,8 @@ fun OnduneApp(
                 onSelectSleepTimer = appViewModel::setSleepTimer,
                 onSelectEqualizer = appViewModel::setEqualizerPreset,
                 onToggleLoudnessLeveling = appViewModel::setLoudnessLeveling,
+                onToggleSkipSilence = appViewModel::setSkipSilence,
+                onToggleSleepEndOfTrack = appViewModel::setSleepEndOfTrack,
                 onDismiss = { showAudioFxSheet = false },
             )
         }

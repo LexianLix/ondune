@@ -52,6 +52,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -129,11 +131,14 @@ fun AccountScreen(
 ) {
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val netEaseState by viewModel.netEaseAuthState.collectAsStateWithLifecycle()
+    val kuGouState by viewModel.kuGouAuthState.collectAsStateWithLifecycle()
+    val kuWoState by viewModel.kuWoAuthState.collectAsStateWithLifecycle()
+    val ximalayaState by viewModel.ximalayaAuthState.collectAsStateWithLifecycle()
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
     val palette = OnduneColors.current
     val context = LocalContext.current
 
-    var selectedPlatform by remember { mutableIntStateOf(0) } // 0 = QQ 音乐, 1 = 网易云音乐, 2 = 更多平台
+    var selectedPlatform by remember { mutableIntStateOf(0) } // 0=QQ, 1=网易云, 2=酷狗, 3=酷我, 4=喜马拉雅
     var loginTab by remember { mutableIntStateOf(0) } // 0 = 手机号, 1 = 扫码, 2 = Cookie
     var neLoginTab by remember { mutableIntStateOf(0) } // 0 = 官方网页登录, 1 = Cookie / MUSIC_U
     var countryCode by remember { mutableStateOf("86") }
@@ -160,31 +165,29 @@ fun AccountScreen(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text("多平台账号中心", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
-                    Text("各平台凭据分槽位经 Android Keystore 本地加密保存", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Text("五平台账号中心", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
+                    Text("QQ / 网易云 / 酷狗 / 酷我 / 喜马拉雅分槽位 Keystore 加密保存", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                 }
             }
         }
 
-        // Platform Switcher Pills (QQ 音乐 / 网易云音乐 / 酷狗·酷我·喜马拉雅)
+        // Scrollable 5-Platform Liquid Glass Switcher
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val platforms = listOf(
-                    Triple("QQ 音乐", authState is AuthState.SignedIn, Color(0xFF10B981)),
-                    Triple("网易云音乐", netEaseState is AuthState.SignedIn, Color(0xFFEF4444)),
-                    Triple("更多平台", false, Color(0xFF6366F1)),
-                )
-                platforms.forEachIndexed { idx, (name, connected, dotColor) ->
+            val platforms = listOf(
+                Triple("QQ 音乐", authState is AuthState.SignedIn, Color(0xFF10B981)),
+                Triple("网易云", netEaseState is AuthState.SignedIn, Color(0xFFEF4444)),
+                Triple("酷狗", kuGouState is AuthState.SignedIn, Color(0xFF3B82F6)),
+                Triple("酷我", kuWoState is AuthState.SignedIn, Color(0xFFF59E0B)),
+                Triple("喜马拉雅", ximalayaState is AuthState.SignedIn, Color(0xFFF97316)),
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(platforms) { idx, (name, connected, dotColor) ->
                     val active = selectedPlatform == idx
                     LiquidGlassSurface(
                         shape = RoundedCornerShape(16.dp),
                         accentTint = if (active) dotColor else Color.Transparent,
                         modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
+                            .height(42.dp)
                             .applePressable(pressedScale = 0.95f) {
                                 if (idx != 0) viewModel.cancelActiveQr()
                                 selectedPlatform = idx
@@ -194,7 +197,7 @@ fun AccountScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp),
                         ) {
                             if (connected) {
                                 Box(
@@ -387,28 +390,61 @@ fun AccountScreen(
                 }
             }
         } else if (selectedPlatform == 2) {
-            // ---------------- Upcoming Platforms Overview ----------------
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    UpcomingPlatformCard(
-                        name = "酷狗音乐 / 酷我音乐",
-                        status = "歌单链接导入已可用 · 账号直连 Phase 2 接入中",
-                        detail = "现在即可在「我的 → 我的歌单 → 导入」中直接粘贴酷狗或酷我歌单分享链接，一键导入曲目并跨平台播放。",
-                        accent = Color(0xFF3B82F6),
-                    )
-                    UpcomingPlatformCard(
-                        name = "喜马拉雅 / 播客 RSS / 小宇宙",
-                        status = "Phase 3 接入中",
-                        detail = "即将支持 RSS / OPML 订阅、小宇宙单集解析、喜马拉雅有声书同步、跳过静音、±15s 快进快退与播完定时。",
-                        accent = Color(0xFFF97316),
-                    )
-                    UpcomingPlatformCard(
-                        name = "本地有声书与电子书 (M4B / EPUB)",
-                        status = "Phase 4 接入中",
-                        detail = "即将支持本地章节有声书断点续播，以及 EPUB / TXT 离线电子书 TTS 伴听模式。",
-                        accent = Color(0xFF8B5CF6),
-                    )
-                }
+                GenericPlatformAccountCard(
+                    platformName = "酷狗音乐",
+                    accent = Color(0xFF3B82F6),
+                    state = kuGouState,
+                    busy = ui.busy,
+                    webLoginUrl = "https://m.kugou.com/",
+                    cookieDomains = listOf("https://m.kugou.com", "https://www.kugou.com"),
+                    cookieMatcher = { it.contains("KugooID=") || it.contains("t=") },
+                    cookiePlaceholder = "KugooID=...; t=...",
+                    hint = "在酷狗官方页登录后点击同步，或手动粘贴含 KugooID / t 的 Cookie，即可使用你的酷狗播放权益。",
+                    onLoginCookie = { raw ->
+                        viewModel.loginKuGouWithCookie(raw) { onMessage("酷狗账号已连接") }
+                    },
+                    onSignOut = viewModel::signOutKuGou,
+                    onMessage = onMessage,
+                )
+            }
+        } else if (selectedPlatform == 3) {
+            item {
+                GenericPlatformAccountCard(
+                    platformName = "酷我音乐",
+                    accent = Color(0xFFF59E0B),
+                    state = kuWoState,
+                    busy = ui.busy,
+                    webLoginUrl = "https://m.kuwo.cn/",
+                    cookieDomains = listOf("https://m.kuwo.cn", "https://www.kuwo.cn"),
+                    cookieMatcher = { it.contains("userid=") || it.contains("websid=") || it.contains("kw_token=") },
+                    cookiePlaceholder = "userid=...; websid=...; kw_token=...",
+                    hint = "在酷我官方页登录后点击同步，或手动粘贴含 userid / kw_token 的 Cookie。",
+                    onLoginCookie = { raw ->
+                        viewModel.loginKuWoWithCookie(raw) { onMessage("酷我账号已连接") }
+                    },
+                    onSignOut = viewModel::signOutKuWo,
+                    onMessage = onMessage,
+                )
+            }
+        } else if (selectedPlatform == 4) {
+            item {
+                GenericPlatformAccountCard(
+                    platformName = "喜马拉雅",
+                    accent = Color(0xFFF97316),
+                    state = ximalayaState,
+                    busy = ui.busy,
+                    webLoginUrl = "https://m.ximalaya.com/login",
+                    cookieDomains = listOf("https://m.ximalaya.com", "https://www.ximalaya.com"),
+                    cookieMatcher = { it.contains("1&_token=") },
+                    cookiePlaceholder = "1&_token=...",
+                    hint = "在喜马拉雅官方页登录后自动同步，即可在「首页 → 听书」畅听你账号已购/会员权限内的有声书专辑。",
+                    onLoginCookie = { raw ->
+                        viewModel.loginXimalayaWithCookie(raw) { onMessage("喜马拉雅账号已连接") }
+                    },
+                    onSignOut = viewModel::signOutXimalaya,
+                    onMessage = onMessage,
+                )
             }
         } else if (authState is AuthState.SignedIn) {
             val current = authState as AuthState.SignedIn
@@ -841,6 +877,202 @@ private fun NetEaseOfficialWebLoginBox(
                 CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
             } else {
                 Text("我已完成登录，立即同步网易云账号", color = Color.White)
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun GenericPlatformAccountCard(
+    platformName: String,
+    accent: Color,
+    state: AuthState,
+    busy: Boolean,
+    webLoginUrl: String,
+    cookieDomains: List<String>,
+    cookieMatcher: (String) -> Boolean,
+    cookiePlaceholder: String,
+    hint: String,
+    onLoginCookie: (String) -> Unit,
+    onSignOut: () -> Unit,
+    onMessage: (String) -> Unit,
+) {
+    val palette = OnduneColors.current
+    var modeTab by remember(platformName) { mutableIntStateOf(0) } // 0 = 官方网页, 1 = Cookie
+    var cookieInput by remember(platformName) { mutableStateOf("") }
+    var capturedOnce by remember(platformName) { mutableStateOf(false) }
+
+    fun readPlatformCookie(): String? {
+        val cm = CookieManager.getInstance()
+        val combined = cookieDomains.mapNotNull { cm.getCookie(it) }.filter { it.isNotBlank() }.joinToString("; ")
+        return combined.takeIf(cookieMatcher)
+    }
+
+    if (state is AuthState.SignedIn) {
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            accentTint = accent,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OnduneArtwork(
+                        url = state.user.avatarUrl,
+                        contentDescription = state.user.name,
+                        shape = CircleShape,
+                        modifier = Modifier.size(54.dp),
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = state.user.name,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = "${platformName}已连接 · 凭据已本地加密保存",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                        )
+                    }
+                }
+                Button(
+                    onClick = onSignOut,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF453A)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("退出 ${platformName} 登录", color = Color.White)
+                }
+            }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.surfaceElevated)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("官方网页登录", "粘贴 Cookie").forEachIndexed { idx, label ->
+                    val active = modeTab == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) palette.primaryButtonBg else Color.Transparent)
+                            .applePressable(pressedScale = 0.95f) { modeTab = idx },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) palette.primaryButtonFg else palette.textSecondary,
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(palette.surface)
+                    .border(0.6.dp, palette.glassBorder, RoundedCornerShape(22.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "登录 $platformName",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = palette.textPrimary,
+                )
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+
+                if (modeTab == 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(0.6.dp, palette.glassBorder, RoundedCornerShape(16.dp)),
+                    ) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    val cm = CookieManager.getInstance()
+                                    cm.setAcceptCookie(true)
+                                    cm.setAcceptThirdPartyCookies(this, true)
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.useWideViewPort = true
+                                    settings.loadWithOverviewMode = true
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onPageFinished(view: WebView?, url: String?) {
+                                            super.onPageFinished(view, url)
+                                            if (!capturedOnce) {
+                                                val c = readPlatformCookie()
+                                                if (c != null) {
+                                                    capturedOnce = true
+                                                    onLoginCookie(c)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    loadUrl(webLoginUrl)
+                                }
+                            },
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val c = readPlatformCookie()
+                            if (c != null) {
+                                capturedOnce = true
+                                onLoginCookie(c)
+                            } else {
+                                onMessage("暂未检测到 ${platformName} 登录态，请先在上方页面完成登录")
+                            }
+                        },
+                        enabled = !busy,
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                    ) {
+                        Text("我已完成登录，立即同步 $platformName", color = Color.White)
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = cookieInput,
+                        onValueChange = { cookieInput = it },
+                        placeholder = { Text(cookiePlaceholder) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            val snap = cookieInput
+                            onLoginCookie(snap)
+                            cookieInput = ""
+                        },
+                        enabled = !busy && cookieInput.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                    ) {
+                        Text("验证并加密保存", color = Color.White)
+                    }
+                }
             }
         }
     }
@@ -1417,13 +1649,13 @@ fun SettingsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "Ondune · 音潋  v0.7.0-alpha.1",
+                        text = "Ondune · 音潋  v0.8.0-alpha.1",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = palette.textPrimary,
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "多平台全能音频终端 · 纯原生 Kotlin · Liquid Glass · Media3",
+                        text = "五平台音乐 · 播客 RSS/OPML · 喜马拉雅听书 · 纯原生 Kotlin · Liquid Glass",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textSecondary,
                     )

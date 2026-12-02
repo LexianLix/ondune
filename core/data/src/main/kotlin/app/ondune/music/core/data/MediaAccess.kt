@@ -2,8 +2,11 @@ package app.ondune.music.core.data
 
 import android.content.Context
 import app.ondune.music.core.model.*
+import app.ondune.music.core.network.KuGouApi
+import app.ondune.music.core.network.KuWoApi
 import app.ondune.music.core.network.NetEaseApi
 import app.ondune.music.core.network.StreamProtocol
+import app.ondune.music.core.network.XimalayaApi
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.security.MessageDigest
@@ -32,6 +35,9 @@ internal class MediaAccess @Inject constructor(
     private val settings: SettingsRepository,
     private val dao: OnduneDao,
     private val netEaseApi: NetEaseApi,
+    private val kuGouApi: KuGouApi,
+    private val kuWoApi: KuWoApi,
+    private val ximalayaApi: XimalayaApi,
     private val multiAccount: MultiPlatformAccountHub,
     private val remoteCatalog: RemoteCatalog,
 ) : PlaybackStreamResolver {
@@ -62,14 +68,36 @@ internal class MediaAccess @Inject constructor(
         if (settings.useMockData.value || song.mid.startsWith("mock-")) {
             fail(FailureKind.UNAVAILABLE, "模拟曲目由本地媒体源播放")
         }
-        // Route NetEase Cloud Music natively
+        // 1. Direct enclosure URL (RSS Podcasts, Xiaoyuzhou, direct audio links)
+        if (!song.streamUrl.isNullOrBlank()) {
+            return AuthorizedStream(
+                location = song.streamUrl!!,
+                encryptedKey = null,
+                cacheFile = null,
+                headers = mapOf("User-Agent" to "OndunePodcast/0.8 (Android)"),
+            )
+        }
+        // 2. Ximalaya Audiobook / Podcast Track
+        if (song.source == AudioSource.XIMALAYA || XimalayaApi.isXimalayaId(song.mid)) {
+            val grant = ximalayaApi.resolveTrackUrl(song.mid, multiAccount.currentXimalayaCookie())
+            return AuthorizedStream(grant.url, null, null, grant.headers)
+        }
+        // 3. NetEase Cloud Music native
         if (song.source == AudioSource.NETEASE || NetEaseApi.isNetEaseId(song.mid)) {
             val neId = NetEaseApi.parseId(song.mid) ?: song.id
             val grant = netEaseApi.resolveStreamUrl(neId, quality, multiAccount.currentNetEaseCookie())
             return AuthorizedStream(grant.url, null, null, grant.headers)
         }
-        // Phase 1 smart cross-source resolution for imported KuGou / KuWo tracks
-        if (song.source == AudioSource.KUGOU || song.source == AudioSource.KUWO) {
+        // 4. KuGou native (with intelligent cross-source fallback if region/copyright unavailable)
+        if (song.source == AudioSource.KUGOU || KuGouApi.isKuGouId(song.mid)) {
+            val kgGrant = runCatching { kuGouApi.resolveStreamUrl(song, multiAccount.currentKuGouCookie()) }.getOrNull()
+            if (kgGrant != null) return AuthorizedStream(kgGrant.url, null, null, kgGrant.headers)
+            return resolveCrossMatchedStream(song, quality)
+        }
+        // 5. KuWo native (with intelligent cross-source fallback if unavailable)
+        if (song.source == AudioSource.KUWO || KuWoApi.isKuWoId(song.mid)) {
+            val kwGrant = runCatching { kuWoApi.resolveStreamUrl(song, quality, multiAccount.currentKuWoCookie()) }.getOrNull()
+            if (kwGrant != null) return AuthorizedStream(kwGrant.url, null, null, kwGrant.headers)
             return resolveCrossMatchedStream(song, quality)
         }
         if (account.state.value is AuthState.SignedOut && !requireAccount) {

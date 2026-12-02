@@ -26,7 +26,9 @@ data class PlaybackState(
     val shuffle: Boolean = false,
     val quality: AudioQuality = AudioQuality.STANDARD_128,
     val speed: Float = 1f,
+    val skipSilence: Boolean = false,
     val sleepRemainingMs: Long? = null,
+    val sleepEndOfTrack: Boolean = false,
     val equalizerPreset: Int? = null,
     val error: PlaybackFailure? = null,
 )

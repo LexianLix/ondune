@@ -21,6 +21,8 @@ import app.ondune.music.core.model.HomeFeed
 import app.ondune.music.core.model.LoginProvider
 import app.ondune.music.core.model.Playlist
 import app.ondune.music.core.model.PlaylistCategory
+import app.ondune.music.core.model.PodcastDirectoryItem
+import app.ondune.music.core.model.PodcastFeed
 import app.ondune.music.core.model.QrLoginSession
 import app.ondune.music.core.model.QrLoginStatus
 import app.ondune.music.core.model.RecentPlay
@@ -55,15 +57,24 @@ data class HomeUiState(
     val discoveryNextPage: Int? = 1,
     val loadingMoreDiscovery: Boolean = false,
     val error: String? = null,
+    val podcastSearchResults: List<PodcastDirectoryItem> = emptyList(),
+    val podcastSearching: Boolean = false,
+    val podcastBusy: Boolean = false,
+    val ximalayaHot: List<PodcastDirectoryItem> = emptyList(),
+    val ximalayaSearchResults: List<PodcastDirectoryItem> = emptyList(),
+    val ximalayaLoading: Boolean = false,
 )
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val homeRepository: HomeRepository,
     private val browseRepository: BrowseRepository,
+    private val multiPlatformRepository: MultiPlatformRepository,
     private val settingsRepository: SettingsRepository,
     private val authRepository: AuthRepository,
 ) : ViewModel() {
+
+    val podcastFeeds: StateFlow<List<PodcastFeed>> = multiPlatformRepository.podcastFeeds
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -101,13 +112,14 @@ class HomeViewModel @Inject constructor(
                     Triple(feed, firstDiscovery?.items.orEmpty(), firstDiscovery?.nextPage)
                 }
             }.onSuccess { (feed, discovery, nextPage) ->
-                _uiState.value = HomeUiState(
+                _uiState.value = _uiState.value.copy(
                     loading = false,
                     refreshing = false,
                     feed = feed,
                     discoveryPlaylists = discovery,
                     discoveryNextPage = nextPage,
                     loadingMoreDiscovery = false,
+                    error = null,
                 )
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
@@ -116,6 +128,135 @@ class HomeViewModel @Inject constructor(
                     error = err.toFriendlyMessage(),
                 )
             }
+        }
+    }
+
+    fun subscribePodcast(urlOrText: String, onDone: (String) -> Unit) {
+        if (urlOrText.isBlank()) {
+            onDone("请输入播客 RSS 链接或小宇宙链接")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(podcastBusy = true)
+            runCatching { multiPlatformRepository.subscribePodcast(urlOrText) }
+                .onSuccess { feed ->
+                    _uiState.value = _uiState.value.copy(podcastBusy = false)
+                    onDone("已订阅播客「${feed.title}」（${feed.episodes.size} 集）")
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(podcastBusy = false)
+                    onDone(err.toFriendlyMessage())
+                }
+        }
+    }
+
+    fun refreshPodcast(feedId: String, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(podcastBusy = true)
+            runCatching { multiPlatformRepository.refreshPodcast(feedId) }
+                .onSuccess { feed ->
+                    _uiState.value = _uiState.value.copy(podcastBusy = false)
+                    onDone("已更新「${feed.title}」（${feed.episodes.size} 集）")
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(podcastBusy = false)
+                    onDone(err.toFriendlyMessage())
+                }
+        }
+    }
+
+    fun unsubscribePodcast(feedId: String, title: String, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { multiPlatformRepository.unsubscribePodcast(feedId) }
+            onDone("已取消订阅「$title」")
+        }
+    }
+
+    fun importOpml(opmlXml: String, onDone: (String) -> Unit) {
+        if (opmlXml.isBlank()) {
+            onDone("请粘贴 OPML XML 内容")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(podcastBusy = true)
+            runCatching { multiPlatformRepository.importOpml(opmlXml) }
+                .onSuccess { count ->
+                    _uiState.value = _uiState.value.copy(podcastBusy = false)
+                    onDone("已成功从 OPML 导入 $count 档播客")
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(podcastBusy = false)
+                    onDone(err.toFriendlyMessage())
+                }
+        }
+    }
+
+    fun exportOpml(): String = multiPlatformRepository.exportOpml()
+
+    fun searchPodcasts(query: String, onError: (String) -> Unit = {}) {
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            _uiState.value = _uiState.value.copy(podcastSearchResults = emptyList(), podcastSearching = false)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(podcastSearching = true)
+            runCatching { multiPlatformRepository.searchPodcastDirectory(clean) }
+                .onSuccess { items ->
+                    _uiState.value = _uiState.value.copy(podcastSearching = false, podcastSearchResults = items)
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(podcastSearching = false)
+                    onError(err.toFriendlyMessage())
+                }
+        }
+    }
+
+    fun loadXimalayaHotIfNeeded() {
+        if (_uiState.value.ximalayaHot.isNotEmpty() || _uiState.value.ximalayaLoading) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(ximalayaLoading = true)
+            runCatching { multiPlatformRepository.hotXimalayaAudiobooks() }
+                .onSuccess { items ->
+                    _uiState.value = _uiState.value.copy(ximalayaLoading = false, ximalayaHot = items)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(ximalayaLoading = false)
+                }
+        }
+    }
+
+    fun searchXimalaya(query: String, onError: (String) -> Unit = {}) {
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            _uiState.value = _uiState.value.copy(ximalayaSearchResults = emptyList(), ximalayaLoading = false)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(ximalayaLoading = true)
+            runCatching { multiPlatformRepository.searchXimalayaAudiobooks(clean) }
+                .onSuccess { items ->
+                    _uiState.value = _uiState.value.copy(ximalayaLoading = false, ximalayaSearchResults = items)
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(ximalayaLoading = false)
+                    onError(err.toFriendlyMessage())
+                }
+        }
+    }
+
+    fun subscribeXimalayaAlbum(albumId: String, onDone: (String, PodcastFeed?) -> Unit) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(podcastBusy = true)
+            runCatching { multiPlatformRepository.subscribeXimalayaAlbum(albumId) }
+                .onSuccess { feed ->
+                    _uiState.value = _uiState.value.copy(podcastBusy = false)
+                    onDone("已加入书架「${feed.title}」（${feed.episodes.size} 集）", feed)
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(podcastBusy = false)
+                    onDone(err.toFriendlyMessage(), null)
+                }
         }
     }
 
@@ -705,6 +846,9 @@ class AuthViewModel @Inject constructor(
 
     val authState: StateFlow<AuthState> = authRepository.state
     val netEaseAuthState: StateFlow<AuthState> = multiPlatformRepository.netEaseState
+    val kuGouAuthState: StateFlow<AuthState> = multiPlatformRepository.kuGouState
+    val kuWoAuthState: StateFlow<AuthState> = multiPlatformRepository.kuWoState
+    val ximalayaAuthState: StateFlow<AuthState> = multiPlatformRepository.ximalayaState
 
     private val _uiState = MutableStateFlow(AuthUiState())
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
@@ -955,6 +1099,78 @@ class AuthViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { multiPlatformRepository.signOutNetEase() }
             _uiState.value = AuthUiState(statusText = "已退出网易云登录")
+        }
+    }
+
+    fun loginKuGouWithCookie(rawCookie: String, onSuccess: () -> Unit) {
+        val clean = rawCookie.trim()
+        if (clean.isEmpty()) {
+            _uiState.value = _uiState.value.copy(error = "请先粘贴酷狗音乐 Cookie")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, statusText = "正在验证酷狗凭据…")
+            runCatching { multiPlatformRepository.loginKuGouWithCookie(clean) }
+                .onSuccess { p ->
+                    _uiState.value = AuthUiState(statusText = "已连接酷狗账号「${p.name}」")
+                    onSuccess()
+                }
+                .onFailure { e -> _uiState.value = _uiState.value.copy(busy = false, error = e.toFriendlyMessage(), statusText = null) }
+        }
+    }
+
+    fun signOutKuGou() {
+        viewModelScope.launch {
+            runCatching { multiPlatformRepository.signOutKuGou() }
+            _uiState.value = AuthUiState(statusText = "已退出酷狗登录")
+        }
+    }
+
+    fun loginKuWoWithCookie(rawCookie: String, onSuccess: () -> Unit) {
+        val clean = rawCookie.trim()
+        if (clean.isEmpty()) {
+            _uiState.value = _uiState.value.copy(error = "请先粘贴酷我音乐 Cookie")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, statusText = "正在验证酷我凭据…")
+            runCatching { multiPlatformRepository.loginKuWoWithCookie(clean) }
+                .onSuccess { p ->
+                    _uiState.value = AuthUiState(statusText = "已连接酷我账号「${p.name}」")
+                    onSuccess()
+                }
+                .onFailure { e -> _uiState.value = _uiState.value.copy(busy = false, error = e.toFriendlyMessage(), statusText = null) }
+        }
+    }
+
+    fun signOutKuWo() {
+        viewModelScope.launch {
+            runCatching { multiPlatformRepository.signOutKuWo() }
+            _uiState.value = AuthUiState(statusText = "已退出酷我登录")
+        }
+    }
+
+    fun loginXimalayaWithCookie(rawCookie: String, onSuccess: () -> Unit) {
+        val clean = rawCookie.trim()
+        if (clean.isEmpty()) {
+            _uiState.value = _uiState.value.copy(error = "请先粘贴喜马拉雅 Cookie")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, statusText = "正在验证喜马拉雅凭据…")
+            runCatching { multiPlatformRepository.loginXimalayaWithCookie(clean) }
+                .onSuccess { p ->
+                    _uiState.value = AuthUiState(statusText = "已连接喜马拉雅账号「${p.name}」")
+                    onSuccess()
+                }
+                .onFailure { e -> _uiState.value = _uiState.value.copy(busy = false, error = e.toFriendlyMessage(), statusText = null) }
+        }
+    }
+
+    fun signOutXimalaya() {
+        viewModelScope.launch {
+            runCatching { multiPlatformRepository.signOutXimalaya() }
+            _uiState.value = AuthUiState(statusText = "已退出喜马拉雅登录")
         }
     }
 

@@ -1,7 +1,11 @@
 package app.ondune.music.core.data
 
 import app.ondune.music.core.model.*
+import app.ondune.music.core.network.KuGouApi
+import app.ondune.music.core.network.KuWoApi
 import app.ondune.music.core.network.NetEaseApi
+import app.ondune.music.core.network.ShareLinkParser
+import app.ondune.music.core.network.XimalayaApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.*
@@ -19,8 +23,13 @@ internal class CatalogRepositories @Inject constructor(
     private val history: RoomHistory,
     private val dao: OnduneDao,
     private val netEaseApi: NetEaseApi,
+    private val kuGouApi: KuGouApi,
+    private val kuWoApi: KuWoApi,
+    private val ximalayaApi: XimalayaApi,
+    private val shareLinkParser: ShareLinkParser,
     private val multiAccount: MultiPlatformAccountHub,
     private val localPlaylists: LocalPlaylistStore,
+    private val podcastStore: PodcastSubscriptionStore,
 ) : BrowseRepository, SearchRepository, HomeRepository, SongDetailRepository, LibraryRepository {
     private val mocked get() = settings.useMockData.value
 
@@ -61,9 +70,24 @@ internal class CatalogRepositories @Inject constructor(
         if (LocalPlaylistStore.isLocalPlaylistId(id)) {
             return localPlaylists.songsOf(id).slice(page, pageSize)
         }
+        podcastStore.findById(id)?.let { feed ->
+            return feed.episodes.slice(page, pageSize)
+        }
+        if (XimalayaApi.isXimalayaId(id)) {
+            val (_, songs) = ximalayaApi.albumTracks(id, page, pageSize, multiAccount.currentXimalayaCookie())
+            return Page(songs, if (songs.size >= pageSize) page + 1 else null)
+        }
         if (NetEaseApi.isNetEaseId(id)) {
             val neId = NetEaseApi.parseId(id) ?: fail(FailureKind.INVALID_RESPONSE, "无效的网易云歌单 ID")
             val (_, songs) = netEaseApi.playlistDetail(neId, multiAccount.currentNetEaseCookie())
+            return songs.slice(page, pageSize)
+        }
+        if (KuGouApi.isKuGouId(id)) {
+            val (_, songs) = shareLinkParser.fetchKuGouPlaylist(id.removePrefix(KuGouApi.PREFIX))
+            return songs.slice(page, pageSize)
+        }
+        if (KuWoApi.isKuWoId(id)) {
+            val (_, songs) = shareLinkParser.fetchKuWoPlaylist(id.removePrefix(KuWoApi.PREFIX))
             return songs.slice(page, pageSize)
         }
         return if (mocked) mock.playlistSongs(id).slice(page, pageSize) else remote.playlistSongs(id, page, pageSize)
@@ -113,31 +137,29 @@ internal class CatalogRepositories @Inject constructor(
         return when (sourceFilter) {
             AudioSource.QQ_MUSIC -> remote.search(query, type, page, pageSize)
             AudioSource.NETEASE -> netEaseApi.search(query, type, page, pageSize, multiAccount.currentNetEaseCookie())
+            AudioSource.KUGOU -> kuGouApi.search(query, type, page, pageSize)
+            AudioSource.KUWO -> kuWoApi.search(query, type, page, pageSize)
             null -> coroutineScope {
-                val perSource = (pageSize / 2).coerceAtLeast(10)
-                val qqDeferred = async {
-                    runCatching { remote.search(query, type, page, perSource) }.getOrNull()
+                val perSource = (pageSize / 3).coerceAtLeast(8)
+                val qqDef = async { runCatching { remote.search(query, type, page, perSource) }.getOrNull() }
+                val neDef = async {
+                    runCatching { netEaseApi.search(query, type, page, perSource, multiAccount.currentNetEaseCookie()) }.getOrNull()
                 }
-                val neDeferred = async {
-                    runCatching {
-                        netEaseApi.search(query, type, page, perSource, multiAccount.currentNetEaseCookie())
-                    }.getOrNull()
-                }
-                val qq = qqDeferred.await()
-                val ne = neDeferred.await()
-                if (qq == null && ne == null) {
-                    // Surface real error from primary source
+                val kgDef = async { runCatching { kuGouApi.search(query, type, page, perSource) }.getOrNull() }
+                val kwDef = async { runCatching { kuWoApi.search(query, type, page, perSource) }.getOrNull() }
+                val results = listOfNotNull(qqDef.await(), neDef.await(), kgDef.await(), kwDef.await())
+                if (results.isEmpty()) {
                     remote.search(query, type, page, pageSize)
                 } else {
                     SearchResult(
                         type = type,
                         page = page,
-                        nextPage = qq?.nextPage ?: ne?.nextPage,
-                        songs = interleave(qq?.songs.orEmpty(), ne?.songs.orEmpty()),
-                        albums = interleave(qq?.albums.orEmpty(), ne?.albums.orEmpty()),
-                        artists = interleave(qq?.artists.orEmpty(), ne?.artists.orEmpty()),
-                        playlists = interleave(qq?.playlists.orEmpty(), ne?.playlists.orEmpty()),
-                        lyricHits = qq?.lyricHits.orEmpty(),
+                        nextPage = results.firstNotNullOfOrNull { it.nextPage },
+                        songs = interleaveAll(results.map { it.songs }),
+                        albums = interleaveAll(results.map { it.albums }),
+                        artists = interleaveAll(results.map { it.artists }),
+                        playlists = interleaveAll(results.map { it.playlists }),
+                        lyricHits = results.flatMap { it.lyricHits },
                     )
                 }
             }
@@ -245,9 +267,18 @@ internal class CatalogRepositories @Inject constructor(
 
     override suspend fun lyrics(song: Song): LyricData {
         if (mocked) return mock.lyrics()
+        if (song.contentKind != ContentKind.MUSIC) return LyricData(emptyList())
         if (song.source == AudioSource.NETEASE || NetEaseApi.isNetEaseId(song.mid)) {
             val neId = NetEaseApi.parseId(song.mid) ?: song.id
             return netEaseApi.lyrics(neId, multiAccount.currentNetEaseCookie())
+        }
+        if (song.source == AudioSource.KUGOU || KuGouApi.isKuGouId(song.mid)) {
+            val native = runCatching { kuGouApi.lyrics(song) }.getOrNull()
+            if (native != null && native.lines.isNotEmpty()) return native
+        }
+        if (song.source == AudioSource.KUWO || KuWoApi.isKuWoId(song.mid)) {
+            val native = runCatching { kuWoApi.lyrics(song) }.getOrNull()
+            if (native != null && native.lines.isNotEmpty()) return native
         }
         if (song.source == AudioSource.KUGOU || song.source == AudioSource.KUWO) {
             val query = "${song.title} ${song.artists.firstOrNull()?.name.orEmpty()}".trim()
@@ -263,6 +294,7 @@ internal class CatalogRepositories @Inject constructor(
 
     override suspend fun comments(song: Song, page: Int, pageSize: Int): Page<Comment> {
         if (mocked) return mock.comments(song).slice(page, pageSize)
+        if (song.contentKind != ContentKind.MUSIC) return Page(emptyList())
         if (song.source == AudioSource.NETEASE || NetEaseApi.isNetEaseId(song.mid)) {
             val neId = NetEaseApi.parseId(song.mid) ?: song.id
             return netEaseApi.comments(neId, page, pageSize, multiAccount.currentNetEaseCookie())
@@ -283,14 +315,16 @@ internal class CatalogRepositories @Inject constructor(
         null
     }
 
-    private fun <T> interleave(first: List<T>, second: List<T>): List<T> {
-        if (first.isEmpty()) return second
-        if (second.isEmpty()) return first
-        val out = ArrayList<T>(first.size + second.size)
-        val max = maxOf(first.size, second.size)
+    private fun <T> interleaveAll(lists: List<List<T>>): List<T> {
+        val nonEmpty = lists.filter { it.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return emptyList()
+        if (nonEmpty.size == 1) return nonEmpty.first()
+        val max = nonEmpty.maxOf { it.size }
+        val out = ArrayList<T>(nonEmpty.sumOf { it.size })
         for (i in 0 until max) {
-            if (i < first.size) out += first[i]
-            if (i < second.size) out += second[i]
+            for (list in nonEmpty) {
+                if (i < list.size) out += list[i]
+            }
         }
         return out
     }

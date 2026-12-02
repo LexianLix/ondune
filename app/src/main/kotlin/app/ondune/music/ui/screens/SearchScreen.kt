@@ -191,7 +191,9 @@ fun SearchScreen(
                 val sources: List<Pair<AudioSource?, String>> = listOf(
                     null to "全平台聚合",
                     AudioSource.QQ_MUSIC to "QQ 音乐",
-                    AudioSource.NETEASE to "网易云音乐",
+                    AudioSource.NETEASE to "网易云",
+                    AudioSource.KUGOU to "酷狗",
+                    AudioSource.KUWO to "酷我",
                 )
                 items(sources) { (src, label) ->
                     val active = state.activeSource == src

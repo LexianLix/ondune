@@ -129,9 +129,11 @@ fun HomeScreen(
     onOpenCdShelf: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenAccount: () -> Unit,
+    onMessage: (String) -> Unit = {},
     onToggleThemeWithReveal: (Offset) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val podcastFeeds by viewModel.podcastFeeds.collectAsStateWithLifecycle()
     val palette = OnduneColors.current
     val scope = rememberCoroutineScope()
     val refreshSpin = remember { Animatable(0f) }
@@ -314,7 +316,7 @@ fun HomeScreen(
                     val channels = listOf(
                         Triple("音乐", Icons.Rounded.MusicNote, palette.accent),
                         Triple("播客", Icons.Rounded.Podcasts, Color(0xFFA855F7)),
-                        Triple("听书", Icons.Rounded.MenuBook, Color(0xFFF97316)),
+                        Triple("听书", Icons.Rounded.Headphones, Color(0xFFF97316)),
                     )
                     channels.forEachIndexed { idx, (label, icon, accent) ->
                         val active = activeChannel == idx
@@ -350,31 +352,71 @@ fun HomeScreen(
             }
 
             if (activeChannel == 1) {
-                item("channel_podcast_preview") {
-                    HomeUpcomingChannelCard(
-                        icon = Icons.Rounded.Podcasts,
-                        accent = Color(0xFFA855F7),
-                        badge = "Phase 3 · 播客引擎规划中",
-                        title = "播客订阅与长音频专属播放器",
-                        description = "支持任意 RSS / OPML 播客源、小宇宙单集链接解析，并原生集成跳过静音、±15s 快捷步进、0.5x–3.0x 独立倍速、Show Notes 章节目录与「本集播完定时」。",
-                        primaryLabel = "去多平台聚合搜索",
-                        onPrimary = onOpenSearch,
-                        secondaryLabel = "管理多平台账号",
-                        onSecondary = onOpenAccount,
+                item("channel_podcast_live") {
+                    PodcastChannelSection(
+                        state = state,
+                        feeds = podcastFeeds,
+                        currentSongMid = currentSongMid,
+                        isPlaying = isPlaying,
+                        onSubscribeUrl = { url -> viewModel.subscribePodcast(url, onMessage) },
+                        onRefreshFeed = { fid -> viewModel.refreshPodcast(fid, onMessage) },
+                        onUnsubscribeFeed = { fid, t -> viewModel.unsubscribePodcast(fid, t, onMessage) },
+                        onImportOpml = { xml -> viewModel.importOpml(xml, onMessage) },
+                        onExportOpml = viewModel::exportOpml,
+                        onSearchDirectory = { q -> viewModel.searchPodcasts(q, onMessage) },
+                        onPlayEpisodes = onPlayOrExpand,
+                        onSongMore = onSongMore,
+                        onOpenFeed = { feed ->
+                            onOpenCollection(
+                                CollectionKind.PLAYLIST,
+                                feed.id,
+                                feed.title,
+                                feed.author.ifBlank { "${feed.episodes.size} 集" },
+                                feed.coverUrl,
+                                false,
+                                false,
+                            )
+                        },
+                        onMessage = onMessage,
                     )
                 }
             } else if (activeChannel == 2) {
-                item("channel_audiobook_preview") {
-                    HomeUpcomingChannelCard(
-                        icon = Icons.Rounded.Headphones,
-                        accent = Color(0xFFF97316),
-                        badge = "Phase 3–4 · 喜马拉雅与电子书",
-                        title = "喜马拉雅听书 · 有声书 · 离线阅读",
-                        description = "即将接入喜马拉雅账号与专辑同步、本地 M4B / MP3 章节有声书断点续播，以及 EPUB / TXT 电子书系统 TTS 伴听，全场景统一收纳进 Ondune 液态玻璃终端。",
-                        primaryLabel = "先逛 3D 唱片架",
-                        onPrimary = onOpenCdShelf,
-                        secondaryLabel = "管理多平台账号",
-                        onSecondary = onOpenAccount,
+                item("channel_audiobook_live") {
+                    AudiobookChannelSection(
+                        state = state,
+                        feeds = podcastFeeds,
+                        onEnsureHotLoaded = viewModel::loadXimalayaHotIfNeeded,
+                        onSearchXimalaya = { q -> viewModel.searchXimalaya(q, onMessage) },
+                        onOpenOrSubscribeAlbum = { item ->
+                            viewModel.subscribeXimalayaAlbum(item.feedUrl) { msg, feed ->
+                                onMessage(msg)
+                                if (feed != null) {
+                                    onOpenCollection(
+                                        CollectionKind.PLAYLIST,
+                                        feed.id,
+                                        feed.title,
+                                        feed.author.ifBlank { "${feed.episodes.size} 集" },
+                                        feed.coverUrl,
+                                        false,
+                                        false,
+                                    )
+                                }
+                            }
+                        },
+                        onOpenFeed = { feed ->
+                            onOpenCollection(
+                                CollectionKind.PLAYLIST,
+                                feed.id,
+                                feed.title,
+                                feed.author.ifBlank { "${feed.episodes.size} 集" },
+                                feed.coverUrl,
+                                false,
+                                false,
+                            )
+                        },
+                        onRefreshFeed = { fid -> viewModel.refreshPodcast(fid, onMessage) },
+                        onUnsubscribeFeed = { fid, t -> viewModel.unsubscribePodcast(fid, t, onMessage) },
+                        onOpenAccount = onOpenAccount,
                     )
                 }
             } else if (state.loading) {

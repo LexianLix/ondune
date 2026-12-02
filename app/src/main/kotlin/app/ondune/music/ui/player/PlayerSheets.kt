@@ -411,10 +411,12 @@ fun AudioFxSheet(
     onSelectSleepTimer: (Long?) -> Unit,
     onSelectEqualizer: (Int?) -> Unit,
     onToggleLoudnessLeveling: (Boolean) -> Unit,
+    onToggleSkipSilence: (Boolean) -> Unit = {},
+    onToggleSleepEndOfTrack: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val palette = OnduneColors.current
-    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
     val timerOptions = listOf(null to "关闭", 15L to "15 分钟", 30L to "30 分钟", 45L to "45 分钟", 60L to "60 分钟")
 
     ModalBottomSheet(
@@ -491,6 +493,39 @@ fun AudioFxSheet(
                 )
             }
 
+            // Skip Silence (Long-Form Podcast / Audiobook Optimization)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.surfaceElevated)
+                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "跳过静音 (Skip Silence)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        text = "播客 / 听书自动略过空白停顿，收听更高效",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (playback.skipSilence) palette.accent else palette.textSecondary,
+                    )
+                }
+                Switch(
+                    checked = playback.skipSilence,
+                    onCheckedChange = onToggleSkipSilence,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = palette.accent,
+                    ),
+                )
+            }
+
             // 32-bit Native DSP Equalizer Presets
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("原生 DSP 均衡器预设", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
@@ -529,19 +564,28 @@ fun AudioFxSheet(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val remain = playback.sleepRemainingMs
                 Text(
-                    text = if (remain != null) "睡眠定时（剩余 ${formatDurationMs(remain)}）" else "睡眠定时",
+                    text = when {
+                        playback.sleepEndOfTrack -> "睡眠定时（本集/本首播完后停止）"
+                        remain != null -> "睡眠定时（剩余 ${formatDurationMs(remain)}）"
+                        else -> "睡眠定时"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     color = palette.textSecondary,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     timerOptions.forEach { (mins, label) ->
-                        val active = (mins == null && remain == null)
+                        val active = (mins == null && remain == null && !playback.sleepEndOfTrack)
                         SheetOptionChip(
                             label = label,
                             active = active,
                             onClick = { onSelectSleepTimer(mins?.times(60_000L)) },
                         )
                     }
+                    SheetOptionChip(
+                        label = "播完本集/本首",
+                        active = playback.sleepEndOfTrack,
+                        onClick = { onToggleSleepEndOfTrack(!playback.sleepEndOfTrack) },
+                    )
                 }
             }
 
