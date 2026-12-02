@@ -144,7 +144,7 @@ fun SearchScreen(
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (state.query.isEmpty()) {
                             Text(
-                                text = "艺人、歌曲、专辑、歌单或歌词",
+                                text = "搜索歌曲、歌手或歌单",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textTertiary,
                                 maxLines = 1,
@@ -189,8 +189,8 @@ fun SearchScreen(
                 modifier = Modifier.padding(bottom = 8.dp),
             ) {
                 val sources: List<Pair<AudioSource?, String>> = listOf(
-                    null to "全平台聚合",
-                    AudioSource.QQ_MUSIC to "QQ 音乐",
+                    null to "全部",
+                    AudioSource.QQ_MUSIC to "QQ",
                     AudioSource.NETEASE to "网易云",
                     AudioSource.KUGOU to "酷狗",
                     AudioSource.KUWO to "酷我",
@@ -221,7 +221,8 @@ fun SearchScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(bottom = 10.dp),
             ) {
-                items(SearchType.entries) { type ->
+                val visibleTypes = listOf(SearchType.SONG, SearchType.ALBUM, SearchType.ARTIST, SearchType.PLAYLIST)
+                items(visibleTypes) { type ->
                     val active = type == state.activeType
                     Box(
                         modifier = Modifier

@@ -6,8 +6,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -119,15 +124,13 @@ fun LibraryScreen(
     val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var showAddChooser by remember { mutableStateOf(false) }
+    var pendingRemovePlaylist by remember { mutableStateOf<Playlist?>(null) }
     var activePlaylistTab by remember { mutableIntStateOf(0) } // 0 = 创建, 1 = 收藏
 
     val signedIn = authState as? AuthState.SignedIn
     val neSignedIn = netEaseAuthState as? AuthState.SignedIn
     val displayUser = signedIn?.user ?: neSignedIn?.user
-    val connectedPlatformsText = buildList {
-        if (signedIn != null) add("QQ 音乐")
-        if (neSignedIn != null) add("网易云")
-    }.joinToString(" · ")
     val likedHeroCover = recents.firstOrNull()?.song?.coverUrl
         ?: state.collectedPlaylists.firstOrNull()?.coverUrl
         ?: state.ownPlaylists.firstOrNull()?.coverUrl
@@ -136,68 +139,33 @@ fun LibraryScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // Minimal Floating Top Bar (Sync + Settings Liquid Glass Orbs)
-        item("lib_topbar") {
+        // Unified Clean Profile Header: Avatar + Name left, Settings Orb right (zero duplicate rows!)
+        item("lib_profile_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, top = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "我的",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                    color = palette.textSecondary,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (signedIn != null) {
-                        LiquidGlassCircleButton(
-                            onClick = {
-                                onRefreshProfile()
-                                viewModel.refresh()
-                            },
-                            size = 40.dp,
-                        ) {
-                            Icon(Icons.Rounded.Sync, contentDescription = "同步账号资料", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
-                        }
-                    }
-                    LiquidGlassCircleButton(
-                        onClick = onOpenSettings,
-                        size = 40.dp,
-                    ) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "设置", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-        }
-
-        // Open Editorial Profile Stage (airy, zero heavy outer box!)
-        item("lib_profile_stage") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .clip(RoundedCornerShape(24.dp))
                         .applePressable(pressedScale = 0.98f, onClick = onOpenAccount)
-                        .padding(vertical = 2.dp),
+                        .padding(end = 12.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(72.dp)
+                            .size(56.dp)
                             .clip(CircleShape)
                             .background(palette.surfaceElevated)
                             .border(
-                                width = 2.dp,
+                                width = 1.6.dp,
                                 brush = Brush.linearGradient(listOf(palette.accent, ambientAccent)),
                                 shape = CircleShape,
                             ),
@@ -212,30 +180,22 @@ fun LibraryScreen(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.accent, modifier = Modifier.size(34.dp))
+                            Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.accent, modifier = Modifier.size(28.dp))
                         }
                     }
-                    Spacer(Modifier.width(16.dp))
+                    Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = displayUser?.name ?: "连接音乐平台账号",
-                            style = MaterialTheme.typography.displaySmall.copy(fontSize = 27.sp, fontWeight = FontWeight.ExtraBold),
+                            text = displayUser?.name ?: "登录账号",
+                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 23.sp, fontWeight = FontWeight.ExtraBold),
                             color = palette.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (displayUser != null && !useMockData) Color(0xFF34D399) else palette.accent)
-                            )
-                            Spacer(Modifier.width(6.dp))
+                        if (displayUser == null) {
                             Text(
-                                text = if (connectedPlatformsText.isNotBlank()) "$connectedPlatformsText · 账号已同步" else "支持 QQ 音乐、网易云音乐多账号同步",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "QQ / 网易云 / 酷狗 / 酷我 / 喜马拉雅",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = palette.textSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -244,26 +204,11 @@ fun LibraryScreen(
                     }
                 }
 
-                // Transparent Liquid Glass Live Stats Strip
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                LiquidGlassCircleButton(
+                    onClick = onOpenSettings,
+                    size = 40.dp,
                 ) {
-                    LibraryStatPill(
-                        value = state.likedCount.toString(),
-                        label = "喜欢",
-                        modifier = Modifier.weight(1f),
-                    )
-                    LibraryStatPill(
-                        value = (state.ownPlaylists.size + state.collectedPlaylists.size).toString(),
-                        label = "歌单",
-                        modifier = Modifier.weight(1f),
-                    )
-                    LibraryStatPill(
-                        value = recents.size.toString(),
-                        label = "足迹",
-                        modifier = Modifier.weight(1f),
-                    )
+                    Icon(Icons.Rounded.Settings, contentDescription = "设置", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -434,57 +379,7 @@ fun LibraryScreen(
                                 Icon(Icons.Rounded.DownloadDone, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.height(6.dp))
                                 Text("离线缓存", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
-                                Text("密文安全存储", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Quick Utility Action Strip: 3D CD Shelf & Desktop Lyrics Shortcut
-        item("lib_quick_utils") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(20.dp),
-                    accentTint = palette.accent,
-                    modifier = Modifier
-                        .weight(1f)
-                        .applePressable(pressedScale = 0.95f, onClick = onOpenCdShelf),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.Album, contentDescription = null, tint = palette.accent, modifier = Modifier.size(20.dp))
-                        Column {
-                            Text("3D 唱片架", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
-                            Text("实景漫游挑歌", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
-                        }
-                    }
-                }
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(20.dp),
-                    accentTint = Color(0xFF06B6D4),
-                    modifier = Modifier
-                        .weight(1f)
-                        .applePressable(pressedScale = 0.95f, onClick = onOpenSettings),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = Color(0xFF06B6D4), modifier = Modifier.size(20.dp))
-                        Column {
-                            Text("桌面歌词与更新", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
-                            Text("悬浮词 / DSP / 升级", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                         }
                     }
                 }
@@ -507,38 +402,15 @@ fun LibraryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "我的歌单",
+                        text = "歌单",
                         style = MaterialTheme.typography.headlineMedium,
                         color = palette.textPrimary,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        LiquidGlassSurface(
-                            shape = RoundedCornerShape(16.dp),
-                            accentTint = Color(0xFF38BDF8),
-                            modifier = Modifier.applePressable(pressedScale = 0.92f) { showImportDialog = true },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Rounded.Link, contentDescription = "导入歌单", tint = Color(0xFF38BDF8), modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("导入", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
-                            }
-                        }
-                        LiquidGlassSurface(
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.applePressable(pressedScale = 0.92f) { showCreateDialog = true },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "新建歌单", tint = palette.accent, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("新建", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
-                            }
-                        }
+                    LiquidGlassCircleButton(
+                        onClick = { showAddChooser = true },
+                        size = 36.dp,
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "新建或导入歌单", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
                     }
                 }
 
@@ -549,13 +421,13 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     MusicOneTabPill(
-                        label = "我创建的 ${state.ownPlaylists.size}",
+                        label = "创建 ${state.ownPlaylists.size}",
                         selected = plPagerState.currentPage == 0,
                         onClick = { plScope.launch { plPagerState.animateScrollToPage(0) } },
                         modifier = Modifier.weight(1f),
                     )
                     MusicOneTabPill(
-                        label = "我收藏的 ${state.collectedPlaylists.size}",
+                        label = "收藏 ${state.collectedPlaylists.size}",
                         selected = plPagerState.currentPage == 1,
                         onClick = { plScope.launch { plPagerState.animateScrollToPage(1) } },
                         modifier = Modifier.weight(1f),
@@ -577,10 +449,10 @@ fun LibraryScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = if (tab == 0) "还没有自建歌单，点右上角「新建」吧" else "还没有收藏歌单，去首页发现喜欢的歌单吧",
+                                text = if (tab == 0) "点右上角 + 新建或导入歌单" else "暂无收藏歌单",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textSecondary,
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 28.dp),
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 26.dp),
                             )
                         }
                     } else {
@@ -591,16 +463,13 @@ fun LibraryScreen(
                                     CollectionKind.PLAYLIST,
                                     pl.id,
                                     pl.title,
-                                    pl.description.ifBlank { "${pl.trackCount} 首歌曲" },
+                                    pl.description.ifBlank { "${pl.trackCount} 首" },
                                     pl.coverUrl,
                                     pl.isOwned,
                                     pl.isCollected,
                                 )
                             },
-                            onSecondaryAction = { pl ->
-                                if (pl.isOwned) viewModel.deletePlaylist(pl, onMessage)
-                                else viewModel.uncollectPlaylist(pl, onMessage)
-                            },
+                            onSecondaryAction = { pl -> pendingRemovePlaylist = pl },
                         )
                     }
                 }
@@ -663,6 +532,55 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (showAddChooser) {
+        AlertDialog(
+            onDismissRequest = { showAddChooser = false },
+            title = { Text("添加歌单") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            showAddChooser = false
+                            showCreateDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("新建空白歌单") }
+                    TextButton(
+                        onClick = {
+                            showAddChooser = false
+                            showImportDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("导入 QQ / 网易云 / 酷狗 / 酷我歌单") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAddChooser = false }) { Text("取消") }
+            },
+        )
+    }
+
+    val toRemove = pendingRemovePlaylist
+    if (toRemove != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRemovePlaylist = null },
+            title = { Text(if (toRemove.isOwned) "删除歌单" else "取消收藏") },
+            text = { Text("确定${if (toRemove.isOwned) "删除" else "取消收藏"}「${toRemove.title}」吗？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (toRemove.isOwned) viewModel.deletePlaylist(toRemove, onMessage)
+                        else viewModel.uncollectPlaylist(toRemove, onMessage)
+                        pendingRemovePlaylist = null
+                    },
+                ) { Text("确定", color = Color(0xFFFF453A)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemovePlaylist = null }) { Text("取消") }
+            },
+        )
     }
 
     if (showCreateDialog) {
@@ -835,6 +753,7 @@ private fun MusicOneTabPill(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaylistTwoColumnGrid(
     playlists: List<Playlist>,
@@ -842,6 +761,7 @@ private fun PlaylistTwoColumnGrid(
     onSecondaryAction: (Playlist) -> Unit,
 ) {
     val palette = OnduneColors.current
+    val haptic = LocalHapticFeedback.current
     val coverGradients = listOf(
         listOf(Color(0xFF4F46E5), Color(0xFF9333EA)),
         listOf(Color(0xFF0D9488), Color(0xFF2563EB)),
@@ -863,7 +783,15 @@ private fun PlaylistTwoColumnGrid(
                         shape = RoundedCornerShape(22.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .applePressable(pressedScale = 0.96f) { onOpen(playlist) },
+                            .combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onOpen(playlist) },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSecondaryAction(playlist)
+                                },
+                            ),
                     ) {
                         Column(modifier = Modifier.padding(8.dp)) {
                             Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
@@ -890,24 +818,6 @@ private fun PlaylistTwoColumnGrid(
                                         )
                                     }
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(7.dp)
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.44f))
-                                        .border(0.6.dp, Color.White.copy(alpha = 0.34f), CircleShape)
-                                        .applePressable(pressedScale = 0.86f) { onSecondaryAction(playlist) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = if (playlist.isOwned) "删除歌单" else "取消收藏",
-                                        tint = Color.White.copy(alpha = 0.94f),
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(
@@ -923,7 +833,9 @@ private fun PlaylistTwoColumnGrid(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                SourceBadge(source = playlist.source)
+                                if (playlist.source != app.ondune.music.core.model.AudioSource.QQ_MUSIC) {
+                                    SourceBadge(source = playlist.source)
+                                }
                                 Text(
                                     text = "${playlist.trackCount} 首",
                                     style = MaterialTheme.typography.labelSmall,

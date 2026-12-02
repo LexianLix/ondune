@@ -406,27 +406,6 @@ fun SongListRow(
                 if (showSourceBadge) {
                     SourceBadge(source = song.source)
                 }
-                val topQuality = song.availableQualities.maxByOrNull { it.ordinal }
-                if (topQuality != null && topQuality.ordinal >= AudioQuality.SQ_FLAC.ordinal) {
-                    QualityBadge(
-                        quality = topQuality,
-                        tint = if (topQuality == AudioQuality.MASTER) Color(0xFFE9B949) else palette.textSecondary,
-                    )
-                }
-                if (song.vipType == VipType.VIP) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(palette.accentSoft)
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = "VIP",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-                            color = palette.accent,
-                        )
-                    }
-                }
                 Text(
                     text = song.artistLine,
                     style = MaterialTheme.typography.bodySmall,

@@ -645,20 +645,7 @@ private fun PortraitVinylStage(
             )
         }
 
-        Spacer(Modifier.height(8.dp))
-
-        // 1-line gentle synced lyric preview (tap or swipe left to enter full 120fps Lyrics!)
-        InlineActiveLyricPreview(
-            lyricsState = lyricsState,
-            positionMsFlow = positionMsFlow,
-            lyricOffsetMs = lyricOffsetMs,
-            onClick = onOpenLyrics,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 26.dp),
-        )
-
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(14.dp))
 
         playback.error?.let { failure ->
             Text(
@@ -1040,20 +1027,22 @@ private fun BorderlessTransportDeck(
             Text(formatDurationMs(playback.durationMs), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.56f))
         }
 
-        Spacer(Modifier.height(if (compact) 6.dp else 14.dp))
+        Spacer(Modifier.height(if (compact) 8.dp else 18.dp))
 
-        // Orderly 5-button evenly spaced primary transport row with micro-animations & haptics
+        // Clean 3-button focal transport row (Prev · Play/Pause · Next; or -15s · Play/Pause · +30s for long-form)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (compact) 28.dp else 20.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             if (isLongForm) {
                 QuietIconAction(
                     icon = Icons.Rounded.Replay10,
                     contentDescription = "快退 15 秒",
-                    tint = Color.White.copy(alpha = 0.88f),
-                    iconSize = 24.dp,
+                    tint = Color.White.copy(alpha = 0.92f),
+                    iconSize = 32.dp,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSeekBy(-15_000L)
@@ -1061,32 +1050,21 @@ private fun BorderlessTransportDeck(
                 )
             } else {
                 QuietIconAction(
-                    icon = Icons.Rounded.Shuffle,
-                    contentDescription = "随机播放",
-                    tint = if (playback.shuffle) Color.White else Color.White.copy(alpha = 0.42f),
-                    activeDot = playback.shuffle,
-                    iconSize = 21.dp,
+                    icon = Icons.Rounded.SkipPrevious,
+                    contentDescription = "上一首",
+                    tint = Color.White.copy(alpha = 0.94f),
+                    iconSize = if (compact) 34.dp else 38.dp,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleShuffle()
+                        onSkipPrevious()
                     },
                 )
             }
-            QuietIconAction(
-                icon = Icons.Rounded.SkipPrevious,
-                contentDescription = "上一首",
-                tint = Color.White.copy(alpha = 0.94f),
-                iconSize = 36.dp,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSkipPrevious()
-                },
-            )
 
             // Focal Play/Pause circle with smooth icon morph transition
             Box(
                 modifier = Modifier
-                    .size(if (compact) 54.dp else 66.dp)
+                    .size(if (compact) 54.dp else 68.dp)
                     .clip(CircleShape)
                     .background(Color.White)
                     .applePressable(pressedScale = 0.86f) {
@@ -1114,94 +1092,117 @@ private fun BorderlessTransportDeck(
                             imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (playing) "暂停" else "播放",
                             tint = Color(0xFF14161B),
-                            modifier = Modifier.size(if (compact) 28.dp else 34.dp),
+                            modifier = Modifier.size(if (compact) 28.dp else 36.dp),
                         )
                     }
                 }
             }
 
-            QuietIconAction(
-                icon = Icons.Rounded.SkipNext,
-                contentDescription = "下一首",
-                tint = Color.White.copy(alpha = 0.94f),
-                iconSize = 36.dp,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSkipNext()
-                },
-            )
-
             if (isLongForm) {
                 QuietIconAction(
                     icon = Icons.Rounded.Forward30,
                     contentDescription = "快进 30 秒",
-                    tint = Color.White.copy(alpha = 0.88f),
-                    iconSize = 24.dp,
+                    tint = Color.White.copy(alpha = 0.92f),
+                    iconSize = 32.dp,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSeekBy(30_000L)
                     },
                 )
             } else {
-                val repeatIcon = if (playback.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
                 QuietIconAction(
-                    icon = repeatIcon,
-                    contentDescription = "循环模式",
-                    tint = if (playback.repeatMode != RepeatMode.OFF) Color.White else Color.White.copy(alpha = 0.42f),
-                    activeDot = playback.repeatMode != RepeatMode.OFF,
-                    iconSize = 21.dp,
+                    icon = Icons.Rounded.SkipNext,
+                    contentDescription = "下一首",
+                    tint = Color.White.copy(alpha = 0.94f),
+                    iconSize = if (compact) 34.dp else 38.dp,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onCycleRepeat()
+                        onSkipNext()
                     },
                 )
             }
         }
 
         if (!compact) {
-            Spacer(Modifier.height(14.dp))
-            // Orderly 4-item evenly aligned utility footer (Quality/Speed · DSP · Comments · More)
+            Spacer(Modifier.height(16.dp))
+            // Minimal 4-icon quiet utility footer (PlayMode/Speed · DSP/Timer · Comments · More)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(64.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.10f))
-                        .applePressable(
-                            pressedScale = 0.90f,
-                            onClick = if (isLongForm) onOpenAudioFxSheet else onOpenQualitySheet,
+                if (isLongForm) {
+                    Box(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .applePressable(pressedScale = 0.90f, onClick = onOpenAudioFxSheet)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "${playback.speed}x",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White.copy(alpha = 0.84f),
                         )
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (isLongForm) "${playback.speed}x" else playback.quality.shortLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp),
-                        color = Color.White.copy(alpha = 0.86f),
+                    }
+                } else {
+                    val modeIcon = when {
+                        playback.shuffle -> Icons.Rounded.Shuffle
+                        playback.repeatMode == RepeatMode.ONE -> Icons.Rounded.RepeatOne
+                        else -> Icons.Rounded.Repeat
+                    }
+                    val modeActive = playback.shuffle || playback.repeatMode != RepeatMode.OFF
+                    QuietIconAction(
+                        icon = modeIcon,
+                        contentDescription = "切换播放模式",
+                        tint = if (modeActive) Color.White else Color.White.copy(alpha = 0.56f),
+                        activeDot = modeActive,
+                        iconSize = 21.dp,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            when {
+                                playback.shuffle -> {
+                                    onToggleShuffle()
+                                    if (playback.repeatMode != RepeatMode.ONE) onCycleRepeat()
+                                }
+                                playback.repeatMode == RepeatMode.ONE -> onCycleRepeat()
+                                else -> onToggleShuffle()
+                            }
+                        },
                     )
                 }
+
                 val fxActive = playback.equalizerPreset != null || playback.skipSilence || playback.sleepEndOfTrack
                 QuietIconAction(
                     icon = Icons.Rounded.GraphicEq,
-                    contentDescription = "音效与播客控制",
+                    contentDescription = "音效与定时",
                     tint = if (fxActive) Color.White else Color.White.copy(alpha = 0.68f),
                     activeDot = fxActive,
                     iconSize = 21.dp,
                     onClick = onOpenAudioFxSheet,
                 )
-                QuietIconAction(
-                    icon = Icons.AutoMirrored.Rounded.Chat,
-                    contentDescription = "评论",
-                    tint = Color.White.copy(alpha = 0.68f),
-                    iconSize = 20.dp,
-                    onClick = onOpenCommentsSheet,
-                )
+
+                if (isLongForm) {
+                    QuietIconAction(
+                        icon = Icons.Rounded.SkipNext,
+                        contentDescription = "下一集",
+                        tint = Color.White.copy(alpha = 0.68f),
+                        iconSize = 22.dp,
+                        onClick = onSkipNext,
+                    )
+                } else {
+                    QuietIconAction(
+                        icon = Icons.AutoMirrored.Rounded.Chat,
+                        contentDescription = "评论",
+                        tint = Color.White.copy(alpha = 0.68f),
+                        iconSize = 20.dp,
+                        onClick = onOpenCommentsSheet,
+                    )
+                }
+
                 QuietIconAction(
                     icon = Icons.Rounded.MoreHoriz,
                     contentDescription = "更多",
@@ -1271,18 +1272,11 @@ private fun PlayerQueueView(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
-                Text(
-                    text = "待播清单 · ${queue.size} 首",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                )
-                Text(
-                    text = "左滑移除 · 点击切歌",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.48f),
-                )
-            }
+            Text(
+                text = "待播清单 · ${queue.size}",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+            )
             if (playback.queueIndex in queue.indices) {
                 Row(
                     modifier = Modifier
@@ -1386,31 +1380,6 @@ private fun PlayerQueueView(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (idx > 0) {
-                                QuietIconAction(
-                                    icon = Icons.Rounded.ArrowUpward,
-                                    contentDescription = "上移",
-                                    tint = Color.White.copy(alpha = 0.52f),
-                                    iconSize = 18.dp,
-                                    onClick = { onMove(idx, idx - 1) },
-                                )
-                            }
-                            if (idx < queue.lastIndex) {
-                                QuietIconAction(
-                                    icon = Icons.Rounded.ArrowDownward,
-                                    contentDescription = "下移",
-                                    tint = Color.White.copy(alpha = 0.52f),
-                                    iconSize = 18.dp,
-                                    onClick = { onMove(idx, idx + 1) },
-                                )
-                            }
-                            QuietIconAction(
-                                icon = Icons.Rounded.Close,
-                                contentDescription = "移除",
-                                tint = Color.White.copy(alpha = 0.45f),
-                                iconSize = 18.dp,
-                                onClick = { onRemove(idx) },
-                            )
                         }
                     },
                 )

@@ -3,8 +3,11 @@ package app.ondune.music.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -23,15 +25,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.FileDownload
-import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Podcasts
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RssFeed
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,23 +44,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.ondune.music.core.model.AudioSource
 import app.ondune.music.core.model.ContentKind
 import app.ondune.music.core.model.PodcastDirectoryItem
 import app.ondune.music.core.model.PodcastFeed
 import app.ondune.music.core.model.Song
 import app.ondune.music.ui.graphics.EditorialSectionHeader
+import app.ondune.music.ui.graphics.LiquidGlassCircleButton
 import app.ondune.music.ui.graphics.LiquidGlassSurface
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.graphics.SongListRow
-import app.ondune.music.ui.graphics.SourceBadge
-import app.ondune.music.ui.state.CollectionKind
 import app.ondune.music.ui.state.HomeUiState
 import app.ondune.music.ui.theme.OnduneColors
 import app.ondune.music.ui.theme.applePressable
@@ -93,8 +86,10 @@ fun PodcastChannelSection(
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     var searchInput by remember { mutableStateOf("") }
+    var showAddMenu by remember { mutableStateOf(false) }
     var showRssDialog by remember { mutableStateOf(false) }
     var showOpmlDialog by remember { mutableStateOf(false) }
+    var activeFeedMenu by remember { mutableStateOf<PodcastFeed?>(null) }
 
     val podcastFeeds = remember(feeds) { feeds.filter { it.contentKind == ContentKind.PODCAST } }
     val latestEpisodes = remember(podcastFeeds) {
@@ -105,121 +100,46 @@ fun PodcastChannelSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // Podcast Directory Search + RSS / OPML Quick Actions
-        Column(
-            modifier = Modifier.padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        // Single clean Search Bar + 1 compact "+" orb (zero extra pill rows!)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(18.dp),
-                accentTint = Color(0xFFA855F7),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
-                contentAlignment = Alignment.CenterStart,
+            MinimalChannelSearchBar(
+                value = searchInput,
+                placeholder = "搜索播客",
+                accent = Color(0xFFA855F7),
+                onValueChange = { searchInput = it },
+                onClear = {
+                    searchInput = ""
+                    onSearchDirectory("")
+                },
+                onSearch = {
+                    keyboard?.hide()
+                    onSearchDirectory(searchInput)
+                },
+                modifier = Modifier.weight(1f),
+            )
+            LiquidGlassCircleButton(
+                onClick = { showAddMenu = true },
+                size = 44.dp,
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFFA855F7), modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (searchInput.isEmpty()) {
-                            Text(
-                                text = "搜索全网播客（声东击西、知行小酒馆、科技…）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.textTertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        BasicTextField(
-                            value = searchInput,
-                            onValueChange = { searchInput = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
-                            cursorBrush = SolidColor(Color(0xFFA855F7)),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = {
-                                keyboard?.hide()
-                                onSearchDirectory(searchInput)
-                            }),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (searchInput.isNotEmpty()) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "清空",
-                            tint = palette.textTertiary,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .applePressable {
-                                    searchInput = ""
-                                    onSearchDirectory("")
-                                },
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PodcastActionPill(
-                    icon = Icons.Rounded.RssFeed,
-                    label = "RSS / 小宇宙",
-                    accent = Color(0xFFA855F7),
-                    onClick = { showRssDialog = true },
-                    modifier = Modifier.weight(1.25f),
-                )
-                PodcastActionPill(
-                    icon = Icons.Rounded.FileDownload,
-                    label = "OPML 导入",
-                    accent = Color(0xFF38BDF8),
-                    onClick = { showOpmlDialog = true },
-                    modifier = Modifier.weight(1f),
-                )
-                PodcastActionPill(
-                    icon = Icons.Rounded.FileUpload,
-                    label = "导出",
-                    accent = Color(0xFF34D399),
-                    onClick = {
-                        val xml = onExportOpml()
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("Ondune Podcasts OPML", xml))
-                        onMessage("已复制 ${podcastFeeds.size} 档播客 OPML 到剪贴板")
-                    },
-                    modifier = Modifier.weight(0.75f),
-                )
+                Icon(Icons.Rounded.Add, contentDescription = "添加播客源", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
             }
         }
 
         if (state.podcastBusy || state.podcastSearching) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFA855F7))
-                Text(
-                    text = if (state.podcastSearching) "正在检索全球播客目录…" else "正在解析订阅源与单集列表…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                )
+            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color(0xFFA855F7))
             }
         }
 
-        // Podcast Directory Search Results
         if (state.podcastSearchResults.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                EditorialSectionHeader(title = "播客搜索结果", subtitle = "轻点一键订阅并加载全部单集")
+                EditorialSectionHeader(title = "搜索结果")
                 Column(
                     modifier = Modifier.padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -236,38 +156,20 @@ fun PodcastChannelSection(
             }
         }
 
-        // Subscribed Podcasts
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            EditorialSectionHeader(
-                title = "我的播客订阅",
-                subtitle = if (podcastFeeds.isEmpty()) "支持 RSS / 小宇宙链接 / OPML 批量迁移" else "已订阅 ${podcastFeeds.size} 档节目",
-            )
+            EditorialSectionHeader(title = "订阅")
             if (podcastFeeds.isEmpty()) {
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(22.dp),
-                    accentTint = Color(0xFFA855F7),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Podcasts, contentDescription = null, tint = Color(0xFFA855F7))
-                            Text(
-                                text = "开始你的沉浸式播客体验",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = palette.textPrimary,
-                            )
-                        }
-                        Text(
-                            text = "直接在上方搜索播客名称，或点击「RSS / 小宇宙」粘贴任意 RSS 订阅源 / 小宇宙单集链接；播放时支持跳过静音、±15s 步进、3.0x 倍速与章节直达。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary,
-                        )
-                    }
+                    Text(
+                        text = "搜索播客，或点右上角 + 添加 RSS / 小宇宙",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
                 }
             } else {
                 Column(
@@ -277,20 +179,17 @@ fun PodcastChannelSection(
                     podcastFeeds.forEach { feed ->
                         SubscribedFeedCard(
                             feed = feed,
-                            accent = Color(0xFFA855F7),
                             onOpen = { onOpenFeed(feed) },
-                            onRefresh = { onRefreshFeed(feed.id) },
-                            onRemove = { onUnsubscribeFeed(feed.id, feed.title) },
+                            onLongPress = { activeFeedMenu = feed },
                         )
                     }
                 }
             }
         }
 
-        // Latest Episodes from Subscribed Podcasts
         if (latestEpisodes.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                EditorialSectionHeader(title = "最新单集", subtitle = "轻点即播 · 自动记录续播进度")
+                EditorialSectionHeader(title = "最新单集")
                 latestEpisodes.forEachIndexed { idx, ep ->
                     SongListRow(
                         song = ep,
@@ -298,29 +197,89 @@ fun PodcastChannelSection(
                         isPlaying = isPlaying,
                         onClick = { onPlayEpisodes(latestEpisodes, idx) },
                         onMoreClick = { onSongMore(ep) },
-                        showSourceBadge = true,
+                        showSourceBadge = false,
                     )
                 }
             }
         }
     }
 
+    if (showAddMenu) {
+        AlertDialog(
+            onDismissRequest = { showAddMenu = false },
+            title = { Text("添加播客") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            showAddMenu = false
+                            showRssDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("粘贴 RSS / 小宇宙链接") }
+                    TextButton(
+                        onClick = {
+                            showAddMenu = false
+                            showOpmlDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("导入 OPML 订阅") }
+                    if (podcastFeeds.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                showAddMenu = false
+                                val xml = onExportOpml()
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Ondune Podcasts OPML", xml))
+                                onMessage("已复制 OPML 到剪贴板")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("导出 OPML 到剪贴板") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAddMenu = false }) { Text("取消") } },
+        )
+    }
+
+    val menuFeed = activeFeedMenu
+    if (menuFeed != null) {
+        AlertDialog(
+            onDismissRequest = { activeFeedMenu = null },
+            title = { Text(menuFeed.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            activeFeedMenu = null
+                            onRefreshFeed(menuFeed.id)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("刷新单集") }
+                    TextButton(
+                        onClick = {
+                            activeFeedMenu = null
+                            onUnsubscribeFeed(menuFeed.id, menuFeed.title)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("取消订阅", color = Color(0xFFFF453A)) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { activeFeedMenu = null }) { Text("关闭") } },
+        )
+    }
+
     if (showRssDialog) {
         var rssInput by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showRssDialog = false },
-            title = { Text("订阅播客 RSS / 小宇宙") },
+            title = { Text("订阅 RSS / 小宇宙") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "粘贴任意标准播客 RSS 链接，或直接粘贴小宇宙 App 分享的单集/节目文案。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = rssInput,
                         onValueChange = { rssInput = it },
-                        placeholder = { Text("https://... 或小宇宙分享链接") },
+                        placeholder = { Text("粘贴链接") },
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -330,11 +289,7 @@ fun PodcastChannelSection(
                             val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                             if (clip.isNotBlank()) rssInput = clip else onMessage("剪贴板为空")
                         },
-                    ) {
-                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("从剪贴板粘贴")
-                    }
+                    ) { Text("粘贴剪贴板") }
                 }
             },
             confirmButton = {
@@ -344,11 +299,9 @@ fun PodcastChannelSection(
                         onSubscribeUrl(rssInput)
                         showRssDialog = false
                     },
-                ) { Text("立即订阅") }
+                ) { Text("订阅") }
             },
-            dismissButton = {
-                TextButton(onClick = { showRssDialog = false }) { Text("取消") }
-            },
+            dismissButton = { TextButton(onClick = { showRssDialog = false }) { Text("取消") } },
         )
     }
 
@@ -356,18 +309,13 @@ fun PodcastChannelSection(
         var opmlInput by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showOpmlDialog = false },
-            title = { Text("批量导入 OPML 订阅") },
+            title = { Text("导入 OPML") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "粘贴从 Pocket Casts / AntennaPod / Apple Podcasts 导出的 OPML XML 文本，将自动并发拉取订阅列表。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = opmlInput,
                         onValueChange = { opmlInput = it },
-                        placeholder = { Text("<opml version=\"2.0\">...</opml>") },
+                        placeholder = { Text("粘贴 OPML XML") },
                         maxLines = 5,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -377,7 +325,7 @@ fun PodcastChannelSection(
                             val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                             if (clip.isNotBlank()) opmlInput = clip else onMessage("剪贴板为空")
                         },
-                    ) { Text("粘贴剪贴板 OPML") }
+                    ) { Text("粘贴剪贴板") }
                 }
             },
             confirmButton = {
@@ -387,15 +335,14 @@ fun PodcastChannelSection(
                         onImportOpml(opmlInput)
                         showOpmlDialog = false
                     },
-                ) { Text("开始导入") }
+                ) { Text("导入") }
             },
-            dismissButton = {
-                TextButton(onClick = { showOpmlDialog = false }) { Text("取消") }
-            },
+            dismissButton = { TextButton(onClick = { showOpmlDialog = false }) { Text("取消") } },
         )
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun AudiobookChannelSection(
     state: HomeUiState,
@@ -408,9 +355,9 @@ fun AudiobookChannelSection(
     onUnsubscribeFeed: (String, String) -> Unit,
     onOpenAccount: () -> Unit,
 ) {
-    val palette = OnduneColors.current
     val keyboard = LocalSoftwareKeyboardController.current
     var searchInput by remember { mutableStateOf("") }
+    var activeBookMenu by remember { mutableStateOf<PodcastFeed?>(null) }
 
     LaunchedEffect(Unit) {
         onEnsureHotLoaded()
@@ -422,102 +369,34 @@ fun AudiobookChannelSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // Ximalaya Search Bar + Account Shortcut
-        Column(
-            modifier = Modifier.padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(18.dp),
-                accentTint = Color(0xFFF97316),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFFF97316), modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (searchInput.isEmpty()) {
-                            Text(
-                                text = "搜索喜马拉雅有声书、相声、评书、历史专栏…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.textTertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        BasicTextField(
-                            value = searchInput,
-                            onValueChange = { searchInput = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
-                            cursorBrush = SolidColor(Color(0xFFF97316)),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = {
-                                keyboard?.hide()
-                                onSearchXimalaya(searchInput)
-                            }),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (searchInput.isNotEmpty()) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "清空",
-                            tint = palette.textTertiary,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .applePressable {
-                                    searchInput = ""
-                                    onSearchXimalaya("")
-                                },
-                        )
-                    }
-                }
-            }
-
-            Row(
+        // Single clean search bar (removed redundant account button & subtitles!)
+        Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+            MinimalChannelSearchBar(
+                value = searchInput,
+                placeholder = "搜索喜马拉雅有声书",
+                accent = Color(0xFFF97316),
+                onValueChange = { searchInput = it },
+                onClear = {
+                    searchInput = ""
+                    onSearchXimalaya("")
+                },
+                onSearch = {
+                    keyboard?.hide()
+                    onSearchXimalaya(searchInput)
+                },
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PodcastActionPill(
-                    icon = Icons.Rounded.Headphones,
-                    label = "管理喜马拉雅账号",
-                    accent = Color(0xFFF97316),
-                    onClick = onOpenAccount,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            )
         }
 
         if (state.ximalayaLoading || state.podcastBusy) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFF97316))
-                Text(
-                    text = "正在拉取喜马拉雅有声书专辑…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                )
+            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color(0xFFF97316))
             }
         }
 
-        // My Bookshelf (Subscribed Ximalaya Albums)
         if (audiobookFeeds.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                EditorialSectionHeader(title = "我的听书书架", subtitle = "已加入 ${audiobookFeeds.size} 部有声专辑 · 自动断点续播")
+                EditorialSectionHeader(title = "书架")
                 Column(
                     modifier = Modifier.padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -525,24 +404,18 @@ fun AudiobookChannelSection(
                     audiobookFeeds.forEach { feed ->
                         SubscribedFeedCard(
                             feed = feed,
-                            accent = Color(0xFFF97316),
                             onOpen = { onOpenFeed(feed) },
-                            onRefresh = { onRefreshFeed(feed.id) },
-                            onRemove = { onUnsubscribeFeed(feed.id, feed.title) },
+                            onLongPress = { activeBookMenu = feed },
                         )
                     }
                 }
             }
         }
 
-        // Search Results or Hot Audiobooks
         val listToShow = state.ximalayaSearchResults.ifEmpty { state.ximalayaHot }
         if (listToShow.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                EditorialSectionHeader(
-                    title = if (state.ximalayaSearchResults.isNotEmpty()) "喜马拉雅搜索结果" else "热门有声书推荐",
-                    subtitle = "轻点加入书架并浏览全部章节",
-                )
+                EditorialSectionHeader(title = if (state.ximalayaSearchResults.isNotEmpty()) "搜索结果" else "热门有声书")
                 Column(
                     modifier = Modifier.padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -559,38 +432,90 @@ fun AudiobookChannelSection(
             }
         }
     }
+
+    val menuBook = activeBookMenu
+    if (menuBook != null) {
+        AlertDialog(
+            onDismissRequest = { activeBookMenu = null },
+            title = { Text(menuBook.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            activeBookMenu = null
+                            onRefreshFeed(menuBook.id)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("刷新章节") }
+                    TextButton(
+                        onClick = {
+                            activeBookMenu = null
+                            onUnsubscribeFeed(menuBook.id, menuBook.title)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("移出书架", color = Color(0xFFFF453A)) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { activeBookMenu = null }) { Text("关闭") } },
+        )
+    }
 }
 
 @Composable
-private fun PodcastActionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
+private fun MinimalChannelSearchBar(
+    value: String,
+    placeholder: String,
     accent: Color,
-    onClick: () -> Unit,
+    onValueChange: (String) -> Unit,
+    onClear: () -> Unit,
+    onSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = OnduneColors.current
     LiquidGlassSurface(
-        shape = RoundedCornerShape(15.dp),
-        accentTint = accent,
-        modifier = modifier
-            .height(40.dp)
-            .applePressable(pressedScale = 0.94f, onClick = onClick),
-        contentAlignment = Alignment.Center,
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier.height(44.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = palette.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(10.dp))
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+                    cursorBrush = SolidColor(accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (value.isNotEmpty()) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "清空",
+                    tint = palette.textTertiary,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .applePressable(onClick = onClear),
+                )
+            }
         }
     }
 }
@@ -619,10 +544,10 @@ private fun DirectoryResultCard(
                 url = item.coverUrl,
                 contentDescription = item.title,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(56.dp),
+                modifier = Modifier.size(54.dp),
             )
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = item.title,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -630,10 +555,9 @@ private fun DirectoryResultCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SourceBadge(source = item.source)
+                if (item.author.isNotBlank()) {
                     Text(
-                        text = listOf(item.author, item.genre).filter { it.isNotBlank() }.joinToString(" · "),
+                        text = item.author,
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary,
                         maxLines = 1,
@@ -645,8 +569,8 @@ private fun DirectoryResultCard(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .background(accent.copy(alpha = 0.16f))
-                    .border(0.6.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(0.5.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Text(
@@ -659,36 +583,43 @@ private fun DirectoryResultCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SubscribedFeedCard(
     feed: PodcastFeed,
-    accent: Color,
     onOpen: () -> Unit,
-    onRefresh: () -> Unit,
-    onRemove: () -> Unit,
+    onLongPress: () -> Unit,
 ) {
     val palette = OnduneColors.current
+    val haptic = LocalHapticFeedback.current
     LiquidGlassSurface(
-        shape = RoundedCornerShape(20.dp),
-        accentTint = accent,
+        shape = RoundedCornerShape(18.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .applePressable(pressedScale = 0.97f, onClick = onOpen),
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onOpen,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongPress()
+                },
+            ),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(11.dp),
+                .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OnduneArtwork(
                 url = feed.coverUrl,
                 contentDescription = feed.title,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.size(62.dp),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.size(56.dp),
             )
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = feed.title,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -696,38 +627,13 @@ private fun SubscribedFeedCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SourceBadge(source = feed.source)
-                    Text(
-                        text = "${feed.episodes.size} 集" + if (feed.author.isNotBlank()) " · ${feed.author}" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(palette.surfaceElevated)
-                        .applePressable(pressedScale = 0.88f, onClick = onRefresh),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = palette.textSecondary, modifier = Modifier.size(16.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(palette.surfaceElevated)
-                        .applePressable(pressedScale = 0.88f, onClick = onRemove),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "取消订阅", tint = palette.textSecondary, modifier = Modifier.size(16.dp))
-                }
+                Text(
+                    text = "${feed.episodes.size} 集" + if (feed.author.isNotBlank()) " · ${feed.author}" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

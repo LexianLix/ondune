@@ -164,10 +164,7 @@ fun AccountScreen(
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(12.dp))
-                Column {
-                    Text("五平台账号中心", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
-                    Text("QQ / 网易云 / 酷狗 / 酷我 / 喜马拉雅分槽位 Keystore 加密保存", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                }
+                Text("账号中心", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
             }
         }
 
@@ -1122,6 +1119,7 @@ private fun UpcomingPlatformCard(
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -1153,8 +1151,6 @@ fun SettingsScreen(
 ) {
     val palette = OnduneColors.current
     val context = LocalContext.current
-    var showCrashDialog by remember { mutableStateOf(false) }
-    var lastCrashText by remember { mutableStateOf(CrashReporter.readLastCrash(context)) }
     val hasOverlayPermission = Settings.canDrawOverlays(context)
 
     LazyColumn(
@@ -1162,9 +1158,9 @@ fun SettingsScreen(
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // Liquid Glass Header Bar
+        // Minimal Header
         item {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1174,24 +1170,17 @@ fun SettingsScreen(
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(14.dp))
-                Column {
-                    Text("设置", style = MaterialTheme.typography.headlineLarge, color = palette.textPrimary)
-                    Text("外观、音质与液态玻璃体验", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                }
+                Text("设置", style = MaterialTheme.typography.headlineLarge, color = palette.textPrimary)
             }
         }
 
-        // Section 1: Liquid Glass Multi-Platform Account Hero Banner
+        // Section 1: Account Entry
         item {
             val signedIn = authState as? AuthState.SignedIn
             val neSignedIn = netEaseAuthState as? AuthState.SignedIn
             val heroUser = signedIn?.user ?: neSignedIn?.user
-            val connectedLabel = buildList {
-                if (signedIn != null) add("QQ 音乐")
-                if (neSignedIn != null) add("网易云音乐")
-            }.joinToString(" · ")
             LiquidGlassSurface(
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .applePressable(pressedScale = 0.98f, onClick = onOpenAccount),
@@ -1199,15 +1188,15 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(54.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(palette.accentSoft)
-                            .border(1.2.dp, palette.accent.copy(alpha = 0.45f), CircleShape),
+                            .border(1.dp, palette.accent.copy(alpha = 0.4f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (heroUser != null && !heroUser.avatarUrl.isNullOrBlank()) {
@@ -1219,36 +1208,28 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.accent, modifier = Modifier.size(26.dp))
+                            Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.accent, modifier = Modifier.size(24.dp))
                         }
                     }
                     Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = heroUser?.name ?: "多平台账号中心",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = palette.textPrimary,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = if (connectedLabel.isNotBlank()) "已连接：$connectedLabel · 点击管理多平台账号" else "支持 QQ 音乐、网易云音乐多账号同步登录",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary,
-                        )
-                    }
+                    Text(
+                        text = heroUser?.name ?: "账号中心",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = palette.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary)
                 }
             }
         }
 
-        // Section 2: Audio & Playback Group
+        // Section 2: Playback
         item {
-            SettingsGroupContainer(header = "播放与音质") {
+            SettingsGroupContainer(header = "播放") {
                 SettingsRowHeader(
                     icon = Icons.Rounded.HighQuality,
                     iconBg = Color(0xFF38BDF8),
-                    title = "默认偏好音质",
-                    subtitle = "当前：${userSettings.preferredQuality.shortLabel}（遵循账号真实权益）",
+                    title = "默认音质",
                 )
                 Spacer(Modifier.height(10.dp))
                 FlowRow(
@@ -1264,9 +1245,9 @@ fun SettingsScreen(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
                 Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(12.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1277,10 +1258,8 @@ fun SettingsScreen(
                         icon = Icons.Rounded.Restore,
                         iconBg = Color(0xFF34D399),
                         title = "记住播放进度",
-                        subtitle = "重新打开时从上次停留处续播",
                         modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(10.dp))
                     Switch(
                         checked = userSettings.rememberPlayback,
                         onCheckedChange = onSetRememberPlayback,
@@ -1288,9 +1267,9 @@ fun SettingsScreen(
                     )
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1300,15 +1279,9 @@ fun SettingsScreen(
                     SettingsRowHeader(
                         icon = Icons.Rounded.GraphicEq,
                         iconBg = Color(0xFF6366F1),
-                        title = "32-bit DSP 智能响度均衡",
-                        subtitle = if (dspTelemetry.loudnessLeveling) {
-                            "ITU-R BS.1770-4 (-14 LUFS) · 透明软限幅防削波"
-                        } else {
-                            "自动平衡曲目音量落差（关闭时平直原声 Bit-Perfect）"
-                        },
+                        title = "智能响度均衡",
                         modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(10.dp))
                     Switch(
                         checked = dspTelemetry.loudnessLeveling,
                         onCheckedChange = onToggleLoudnessLeveling,
@@ -1318,9 +1291,9 @@ fun SettingsScreen(
             }
         }
 
-        // Section 2.5: Native Desktop Floating Lyrics
+        // Section 3: Desktop Lyrics (sub-options hidden until toggled on!)
         item {
-            SettingsGroupContainer(header = "原生桌面悬浮歌词") {
+            SettingsGroupContainer(header = "桌面歌词") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1330,19 +1303,13 @@ fun SettingsScreen(
                         icon = Icons.Rounded.Subtitles,
                         iconBg = Color(0xFF06B6D4),
                         title = "开启桌面悬浮歌词",
-                        subtitle = if (hasOverlayPermission) {
-                            "退后台与锁屏原生直驱同步 · 拖动调节高度"
-                        } else {
-                            "需要先授予系统「悬浮窗 / 显示在其他应用上层」权限"
-                        },
                         modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(10.dp))
                     Switch(
                         checked = uiPrefs.desktopLyricsEnabled && hasOverlayPermission,
                         onCheckedChange = { enable ->
                             if (enable && !Settings.canDrawOverlays(context)) {
-                                onMessage("请在系统页中允许音潋「显示在其他应用上层」")
+                                onMessage("请先授予悬浮窗权限")
                                 runCatching {
                                     context.startActivity(
                                         Intent(
@@ -1359,25 +1326,7 @@ fun SettingsScreen(
                     )
                 }
 
-                if (!hasOverlayPermission) {
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(
-                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                        Uri.parse("package:${context.packageName}"),
-                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("前往授予悬浮窗权限")
-                    }
-                } else {
+                if (uiPrefs.desktopLyricsEnabled && hasOverlayPermission) {
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         DesktopLyricsStyle.entries.forEach { st ->
@@ -1388,19 +1337,11 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        SettingsSegmentChip(
-                            label = "立即预览",
-                            selected = false,
-                            onClick = onPreviewDesktopLyrics,
-                        )
                     }
 
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(14.5f to "小字", 16.5f to "标准", 19.0f to "大字").forEach { (sp, label) ->
+                    Spacer(Modifier.height(10.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(14.5f to "小", 16.5f to "中", 19.0f to "大").forEach { (sp, label) ->
                             SettingsSegmentChip(
                                 label = label,
                                 selected = kotlin.math.abs(uiPrefs.desktopLyricsFontSp - sp) < 0.6f,
@@ -1410,45 +1351,16 @@ fun SettingsScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("显示双行 / 翻译歌词", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
-                        Switch(
-                            checked = uiPrefs.desktopLyricsDualLine,
-                            onCheckedChange = onSetDesktopLyricsDualLine,
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("触摸穿透锁定", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
-                            Text("锁定后防误触，可从通知栏一键解锁", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
-                        }
+                        Text("锁定防误触", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
                         Switch(
                             checked = uiPrefs.desktopLyricsLocked,
                             onCheckedChange = onSetDesktopLyricsLocked,
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("应用内也显示桌面歌词", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
-                        Switch(
-                            checked = uiPrefs.desktopLyricsShowInApp,
-                            onCheckedChange = onSetDesktopLyricsShowInApp,
                             colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
                         )
                     }
@@ -1456,14 +1368,13 @@ fun SettingsScreen(
             }
         }
 
-        // Section 3: Appearance & Liquid Glass Motion
+        // Section 4: Appearance (Theme + App Icon)
         item {
-            SettingsGroupContainer(header = "外观与液态玻璃") {
+            SettingsGroupContainer(header = "外观") {
                 SettingsRowHeader(
                     icon = Icons.Rounded.Palette,
                     iconBg = Color(0xFFFB7185),
                     title = "界面主题",
-                    subtitle = "切换浅色、深色或跟随系统",
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1477,68 +1388,10 @@ fun SettingsScreen(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
                 HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
                 Spacer(Modifier.height(14.dp))
 
-                SettingsRowHeader(
-                    icon = Icons.Rounded.AutoAwesome,
-                    iconBg = Color(0xFFF59E0B),
-                    title = "流光动效与模糊等级",
-                    subtitle = uiPrefs.motionQuality.subtitle,
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    MotionQuality.entries.forEach { mq ->
-                        SettingsSegmentChip(
-                            label = mq.label,
-                            selected = uiPrefs.motionQuality == mq,
-                            onClick = { onSetMotionQuality(mq) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
-                Spacer(Modifier.height(14.dp))
-
-                SettingsRowHeader(
-                    icon = Icons.Rounded.FormatQuote,
-                    iconBg = Color(0xFFEC4899),
-                    title = "歌词排版与字号",
-                    subtitle = "对齐：${uiPrefs.lyricAlign.label} · 字号：${uiPrefs.lyricFontScale.label}",
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    LyricAlignMode.entries.forEach { align ->
-                        SettingsSegmentChip(
-                            label = align.label,
-                            selected = uiPrefs.lyricAlign == align,
-                            onClick = { onSetLyricAlign(align) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    LyricFontScale.entries.forEach { fs ->
-                        SettingsSegmentChip(
-                            label = fs.label,
-                            selected = uiPrefs.lyricFontScale == fs,
-                            onClick = { onSetLyricFontScale(fs) },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Section 4: Custom Desktop Icons
-        item {
-            SettingsGroupContainer(header = "高定桌面图标") {
-                Text(
-                    text = "三款 Ondune 专属图标自由切换，返回桌面即生效",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                )
-                Spacer(Modifier.height(12.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AppIconStyle.entries.forEach { style ->
                         val selected = uiPrefs.iconStyle == style
@@ -1582,10 +1435,10 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 text = style.label,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) palette.accent else palette.textPrimary,
                             )
                         }
@@ -1594,9 +1447,9 @@ fun SettingsScreen(
             }
         }
 
-        // Section 5: Updates, Diagnostics & About Ondune Card
+        // Section 5: Updates & Version
         item {
-            SettingsGroupContainer(header = "更新、诊断与关于") {
+            SettingsGroupContainer(header = "关于") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1608,103 +1461,19 @@ fun SettingsScreen(
                     SettingsRowHeader(
                         icon = Icons.Rounded.SystemUpdate,
                         iconBg = Color(0xFF10B981),
-                        title = "检查在线更新",
-                        subtitle = "直连 GitHub Releases · 镜像加速一键覆盖安装",
+                        title = "检查更新",
                         modifier = Modifier.weight(1f),
                     )
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary)
-                }
-
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
-                Spacer(Modifier.height(14.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .applePressable(pressedScale = 0.98f) {
-                            lastCrashText = CrashReporter.readLastCrash(context)
-                            showCrashDialog = true
-                        }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SettingsRowHeader(
-                        icon = Icons.Rounded.BugReport,
-                        iconBg = Color(0xFFEF4444),
-                        title = "查看上次崩溃日志",
-                        subtitle = if (lastCrashText != null) "检测到本地异常记录 · 点击查看或复制" else "运行稳定，暂无崩溃记录",
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary)
-                }
-
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
-                Spacer(Modifier.height(14.dp))
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
                     Text(
-                        text = "Ondune · 音潋  v0.8.0-alpha.1",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = palette.textPrimary,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = "五平台音乐 · 播客 RSS/OPML · 喜马拉雅听书 · 纯原生 Kotlin · Liquid Glass",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "v0.8.1",
+                        style = MaterialTheme.typography.labelMedium,
                         color = palette.textSecondary,
                     )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary)
                 }
             }
         }
-    }
-
-    if (showCrashDialog) {
-        AlertDialog(
-            onDismissRequest = { showCrashDialog = false },
-            title = { Text("本地崩溃诊断日志") },
-            text = {
-                val text = lastCrashText
-                if (text.isNullOrBlank()) {
-                    Text("目前没有记录到崩溃日志。")
-                } else {
-                    Column(modifier = Modifier.height(260.dp).verticalScroll(rememberScrollState())) {
-                        Text(text, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                if (!lastCrashText.isNullOrBlank()) {
-                    TextButton(
-                        onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("Ondune Crash Log", lastCrashText))
-                            onMessage("已复制崩溃日志到剪贴板")
-                            showCrashDialog = false
-                        },
-                    ) { Text("复制日志") }
-                } else {
-                    TextButton(onClick = { showCrashDialog = false }) { Text("关闭") }
-                }
-            },
-            dismissButton = {
-                if (!lastCrashText.isNullOrBlank()) {
-                    TextButton(
-                        onClick = {
-                            CrashReporter.clearLastCrash(context)
-                            lastCrashText = null
-                            showCrashDialog = false
-                            onMessage("已清除崩溃日志")
-                        },
-                    ) { Text("清除") }
-                }
-            },
-        )
     }
 }
 

@@ -360,94 +360,105 @@ fun AppleLyricsView(
             }
         }
 
-        // Liquid-glass floating lyric toolbar pills (hidden in embedded split-lyric stage)
+        // Collapsible minimal lyric toolbar: pure floating lyrics by default, tap "Aa" to expand tools!
         if (!compactEmbedded) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 2.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            AnimatedVisibility(
-                visible = showOffsetControls,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
+            var showTools by remember { mutableStateOf(false) }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 2.dp),
+                horizontalAlignment = Alignment.End,
             ) {
-                Row(
-                    modifier = Modifier
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .border(0.8.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(18.dp))
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                AnimatedVisibility(
+                    visible = showTools && showOffsetControls,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
                 ) {
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .applePressable(onClick = { onAdjustOffset(-200L) }),
-                        contentAlignment = Alignment.Center,
+                            .padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(18.dp))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "-0.2秒", tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
-                    Text(
-                        text = String.format(Locale.US, "偏移 %+.1fs", lyricOffsetMs / 1000f),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .applePressable(onClick = { onAdjustOffset(200L) }),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "+0.2秒", tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
-                    if (lyricOffsetMs != 0L) {
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(RoundedCornerShape(9.dp))
-                                .applePressable(onClick = onResetOffset),
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .applePressable(onClick = { onAdjustOffset(-200L) }),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "重置偏移", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Remove, contentDescription = "-0.2秒", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                        Text(
+                            text = String.format(Locale.US, "%+.1fs", lyricOffsetMs / 1000f),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .applePressable(onClick = { onAdjustOffset(200L) }),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "+0.2秒", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                        if (lyricOffsetMs != 0L) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .applePressable(onClick = onResetOffset),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "重置偏移", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                 }
-            }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (hasTranslation) {
-                    LyricToolbarPill(label = "译", active = showTranslation, onClick = onToggleTranslation)
-                }
-                if (hasRomanization) {
-                    LyricToolbarPill(label = "音", active = showRomanization, onClick = onToggleRomanization)
-                }
-                LyricToolbarPill(label = lyricAlign.label, active = lyricAlign == LyricAlignMode.CENTER, onClick = onCycleAlign)
-                LyricToolbarPill(label = "字号·${lyricFontScale.label}", active = lyricFontScale != LyricFontScale.NORMAL, onClick = onCycleFontScale)
-                LyricToolbarPill(
-                    label = if (lyricOffsetMs == 0L) "微调" else String.format(Locale.US, "%+.1fs", lyricOffsetMs / 1000f),
-                    active = showOffsetControls || lyricOffsetMs != 0L,
-                    onClick = { showOffsetControls = !showOffsetControls },
-                )
-                if (onOpenPoster != null && lines.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showTools) {
+                        if (hasTranslation) {
+                            LyricToolbarPill(label = "译", active = showTranslation, onClick = onToggleTranslation)
+                        }
+                        if (hasRomanization) {
+                            LyricToolbarPill(label = "音", active = showRomanization, onClick = onToggleRomanization)
+                        }
+                        LyricToolbarPill(label = lyricAlign.label, active = lyricAlign == LyricAlignMode.CENTER, onClick = onCycleAlign)
+                        LyricToolbarPill(label = lyricFontScale.label, active = lyricFontScale != LyricFontScale.NORMAL, onClick = onCycleFontScale)
+                        LyricToolbarPill(
+                            label = if (lyricOffsetMs == 0L) "微调" else String.format(Locale.US, "%+.1fs", lyricOffsetMs / 1000f),
+                            active = showOffsetControls || lyricOffsetMs != 0L,
+                            onClick = { showOffsetControls = !showOffsetControls },
+                        )
+                        if (onOpenPoster != null && lines.isNotEmpty()) {
+                            LyricToolbarPill(
+                                label = "海报",
+                                active = false,
+                                onClick = { onOpenPoster(activeIndex.coerceAtLeast(0)) },
+                            )
+                        }
+                    }
                     LyricToolbarPill(
-                        label = "海报",
-                        active = false,
-                        onClick = { onOpenPoster(activeIndex.coerceAtLeast(0)) },
+                        label = if (showTools) "收起" else "Aa",
+                        active = showTools,
+                        onClick = {
+                            showTools = !showTools
+                            if (!showTools) showOffsetControls = false
+                        },
                     )
                 }
             }
-        }
         }
     }
 }
