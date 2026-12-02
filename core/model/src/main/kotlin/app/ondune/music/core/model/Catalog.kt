@@ -8,13 +8,33 @@ enum class SearchType { SONG, ALBUM, ARTIST, PLAYLIST, LYRIC }
 enum class Shelf { DAILY, RADAR, FEATURED, NEW_SONGS, NEW_ALBUMS, CHARTS }
 
 @Serializable
-data class Artist(val mid: String, val name: String, val coverUrl: String? = null)
+enum class AudioSource(val id: String, val label: String, val badge: String) {
+    QQ_MUSIC("qq", "QQ 音乐", "QQ"),
+    NETEASE("netease", "网易云音乐", "网易云"),
+    KUGOU("kugou", "酷狗音乐", "酷狗"),
+    KUWO("kuwo", "酷我音乐", "酷我"),
+    XIMALAYA("ximalaya", "喜马拉雅", "喜马拉雅"),
+    PODCAST_RSS("rss", "播客 RSS", "播客"),
+    LOCAL("local", "本地音频", "本地"),
+}
+
+@Serializable
+enum class ContentKind { MUSIC, PODCAST, AUDIOBOOK }
+
+@Serializable
+data class Artist(
+    val mid: String,
+    val name: String,
+    val coverUrl: String? = null,
+    val source: AudioSource = AudioSource.QQ_MUSIC,
+)
 @Serializable
 data class Album(
     val mid: String,
     val title: String,
     val artists: List<Artist> = emptyList(),
     val coverUrl: String? = null,
+    val source: AudioSource = AudioSource.QQ_MUSIC,
 )
 @Serializable
 data class Song(
@@ -31,6 +51,8 @@ data class Song(
     val vipType: VipType = VipType.UNKNOWN,
     val mediaMid: String = mid,
     val sourceType: Int = 0,
+    val source: AudioSource = AudioSource.QQ_MUSIC,
+    val contentKind: ContentKind = ContentKind.MUSIC,
 )
 data class Playlist(
     val id: String,
@@ -41,7 +63,30 @@ data class Playlist(
     val isOwned: Boolean = false,
     val isCollected: Boolean = false,
     val directoryId: Long? = null,
+    val source: AudioSource = AudioSource.QQ_MUSIC,
 )
+
+@Serializable
+data class LocalPlaylist(
+    val id: String,
+    val title: String,
+    val source: AudioSource = AudioSource.LOCAL,
+    val coverUrl: String? = null,
+    val description: String = "",
+    val songs: List<Song> = emptyList(),
+    val createdAtMs: Long = 0L,
+) {
+    fun toPlaylist() = Playlist(
+        id = id,
+        title = title,
+        coverUrl = coverUrl ?: songs.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl,
+        description = description,
+        trackCount = songs.size,
+        isOwned = true,
+        isCollected = false,
+        source = source,
+    )
+}
 data class UserProfile(val id: String, val name: String, val avatarUrl: String? = null)
 data class Comment(
     val id: String,

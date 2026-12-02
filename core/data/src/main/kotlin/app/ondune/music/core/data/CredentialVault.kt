@@ -21,38 +21,48 @@ import javax.inject.Singleton
 internal class CredentialVault @Inject constructor(@ApplicationContext context: Context) {
     private val preferences = context.getSharedPreferences("credentials", Context.MODE_PRIVATE)
 
-    suspend fun load(): MusicSession? = withContext(Dispatchers.IO) {
-        val stored = preferences.getString(NAME, null) ?: return@withContext null
+    suspend fun load(): MusicSession? = loadRaw(NAME)?.let { raw ->
+        Json.decodeFromString<MusicSession>(raw)
+    }
+
+    suspend fun store(session: MusicSession) {
+        storeRaw(NAME, Json.encodeToString(MusicSession.serializer(), session))
+    }
+
+    suspend fun clear() = clearSlot(NAME)
+
+    suspend fun loadRaw(slot: String): String? = withContext(Dispatchers.IO) {
+        val stored = preferences.getString(slot, null) ?: return@withContext null
         val payload = Base64.getDecoder().decode(stored)
         require(payload.size >= 29 && payload[0] == FORMAT)
         val plaintext = Cipher.getInstance(TRANSFORMATION).run {
             init(Cipher.DECRYPT_MODE, key(create = false), GCMParameterSpec(128, payload, 1, 12))
-            updateAAD(NAME.encodeToByteArray())
+            updateAAD(slot.encodeToByteArray())
             doFinal(payload, 13, payload.size - 13)
         }
         try {
-            Json.decodeFromString<MusicSession>(plaintext.decodeToString())
+            plaintext.decodeToString()
         } finally {
             plaintext.fill(0)
         }
     }
 
-    suspend fun store(session: MusicSession) = withContext(Dispatchers.IO) {
-        val plaintext = Json.encodeToString(MusicSession.serializer(), session).encodeToByteArray()
+    suspend fun storeRaw(slot: String, text: String) = withContext(Dispatchers.IO) {
+        val plaintext = text.encodeToByteArray()
         try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key(create = true))
             check(cipher.iv.size == 12)
-            cipher.updateAAD(NAME.encodeToByteArray())
+            cipher.updateAAD(slot.encodeToByteArray())
             val payload = byteArrayOf(FORMAT) + cipher.iv + cipher.doFinal(plaintext)
-            check(preferences.edit().putString(NAME, Base64.getEncoder().encodeToString(payload)).commit())
+            check(preferences.edit().putString(slot, Base64.getEncoder().encodeToString(payload)).commit())
         } finally {
             plaintext.fill(0)
         }
     }
 
-    suspend fun clear() = withContext(Dispatchers.IO) {
-        check(preferences.edit().remove(NAME).commit())
+    suspend fun clearSlot(slot: String) = withContext(Dispatchers.IO) {
+        check(preferences.edit().remove(slot).commit())
     }
 
     private fun key(create: Boolean): SecretKey {

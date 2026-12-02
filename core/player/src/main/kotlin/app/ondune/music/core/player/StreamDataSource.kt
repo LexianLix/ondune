@@ -51,7 +51,12 @@ internal class StreamDataSource(
         }
         val endpoint = grant.cacheFile?.let(Uri::fromFile) ?: Uri.parse(grant.location)
         val origin = if (grant.cacheFile != null) FileDataSource()
-            else OkHttpDataSource.Factory(client).setUserAgent("Ondune/0.1").createDataSource()
+            else OkHttpDataSource.Factory(client)
+                .setUserAgent(grant.headers["User-Agent"] ?: "Ondune/0.7")
+                .apply {
+                    if (grant.headers.isNotEmpty()) setDefaultRequestProperties(grant.headers)
+                }
+                .createDataSource()
         source = origin
         try {
             val spec = dataSpec.buildUpon().setUri(endpoint).build()

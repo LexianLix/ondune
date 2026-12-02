@@ -162,6 +162,7 @@ fun OnduneApp(
     val shelfSongs by appViewModel.shelfSongs.collectAsStateWithLifecycle()
     val shelfLoading by appViewModel.shelfLoading.collectAsStateWithLifecycle()
     val authState by appViewModel.authState.collectAsStateWithLifecycle()
+    val netEaseAuthState by appViewModel.netEaseAuthState.collectAsStateWithLifecycle()
     val useMockData by appViewModel.useMockData.collectAsStateWithLifecycle()
     val userSettings by appViewModel.userSettings.collectAsStateWithLifecycle()
     val lyricsState by appViewModel.lyricsState.collectAsStateWithLifecycle()
@@ -363,6 +364,7 @@ fun OnduneApp(
                             LibraryScreen(
                                 viewModel = libraryVm,
                                 authState = authState,
+                                netEaseAuthState = netEaseAuthState,
                                 atmosphere = atmosphere,
                                 useMockData = useMockData,
                                 libraryVersion = libraryVersion,
@@ -500,6 +502,7 @@ fun OnduneApp(
                 composable("settings") {
                     SettingsScreen(
                         authState = authState,
+                        netEaseAuthState = netEaseAuthState,
                         userSettings = userSettings,
                         uiPrefs = uiPrefs,
                         dspTelemetry = dspTelemetry,

@@ -109,11 +109,13 @@ internal class RoomHistory @Inject constructor(
     private val auth: AuthRepository,
     private val settings: SettingsRepository,
 ) : PlaybackHistory {
+    private val storageJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+
     fun scope(): String = if (settings.useMockData.value) "mock"
         else (auth.state.value as? AuthState.SignedIn)?.user?.id ?: "guest"
 
     fun recent(scope: String): Flow<List<RecentPlay>> = dao.recent(scope).map { rows ->
-        rows.map { RecentPlay(Json.decodeFromString<Song>(it.song), it.atMs, it.positionMs) }
+        rows.map { RecentPlay(storageJson.decodeFromString<Song>(it.song), it.atMs, it.positionMs) }
     }
 
     override suspend fun position(songMid: String): Long =
@@ -124,7 +126,7 @@ internal class RoomHistory @Inject constructor(
         val key = scope()
         database.withTransaction {
             val resumeAt = if (dao.currentSettings()?.remember == false) 0 else positionMs.coerceAtLeast(0)
-            dao.putRecent(RecentRow(key, song.mid, Json.encodeToString(Song.serializer(), song), System.currentTimeMillis(), resumeAt))
+            dao.putRecent(RecentRow(key, song.mid, storageJson.encodeToString(Song.serializer(), song), System.currentTimeMillis(), resumeAt))
             dao.trimHistory(key)
         }
     }

@@ -55,10 +55,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.ondune.music.core.model.AudioSource
 import app.ondune.music.core.model.SearchType
 import app.ondune.music.core.model.Song
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.graphics.SongListRow
+import app.ondune.music.ui.graphics.SourceBadge
 import app.ondune.music.ui.state.CollectionKind
 import app.ondune.music.ui.state.SearchViewModel
 import app.ondune.music.ui.theme.OnduneColors
@@ -179,8 +181,39 @@ fun SearchScreen(
             }
         }
 
-        // Segmented Tabs when results or submitted query exist
+        // Multi-Platform Source Filter + Segmented Tabs when results or submitted query exist
         if (state.submittedQuery.isNotBlank()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 8.dp),
+            ) {
+                val sources: List<Pair<AudioSource?, String>> = listOf(
+                    null to "全平台聚合",
+                    AudioSource.QQ_MUSIC to "QQ 音乐",
+                    AudioSource.NETEASE to "网易云音乐",
+                )
+                items(sources) { (src, label) ->
+                    val active = state.activeSource == src
+                    LiquidGlassSurface(
+                        shape = RoundedCornerShape(14.dp),
+                        accentTint = if (active) palette.accent else Color.Transparent,
+                        modifier = Modifier.applePressable(pressedScale = 0.94f) {
+                            keyboard?.hide()
+                            viewModel.selectSource(src)
+                        },
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = if (active) palette.accent else palette.textSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -392,6 +425,7 @@ fun SearchScreen(
                                             isPlaying = isPlaying,
                                             onClick = { onPlayQueue(result.songs, idx) },
                                             onMoreClick = { onSongMore(song) },
+                                            showSourceBadge = true,
                                         )
                                     }
                                 }
@@ -407,6 +441,7 @@ fun SearchScreen(
                                             subtitle = album.artists.joinToString(" / ") { it.name }.ifBlank { "专辑" },
                                             coverUrl = album.coverUrl,
                                             isCircle = false,
+                                            source = album.source,
                                             onClick = {
                                                 onOpenCollection(
                                                     CollectionKind.ALBUM,
@@ -433,6 +468,7 @@ fun SearchScreen(
                                             subtitle = "艺人",
                                             coverUrl = artist.coverUrl,
                                             isCircle = true,
+                                            source = artist.source,
                                             onClick = { onOpenArtist(artist.mid) },
                                         )
                                     }
@@ -449,6 +485,7 @@ fun SearchScreen(
                                             subtitle = pl.description.ifBlank { "${pl.trackCount} 首曲目" },
                                             coverUrl = pl.coverUrl,
                                             isCircle = false,
+                                            source = pl.source,
                                             onClick = {
                                                 onOpenCollection(
                                                     CollectionKind.PLAYLIST,
@@ -546,6 +583,7 @@ private fun SearchEntityRow(
     subtitle: String,
     coverUrl: String?,
     isCircle: Boolean,
+    source: AudioSource = AudioSource.QQ_MUSIC,
     onClick: () -> Unit,
 ) {
     val palette = OnduneColors.current
@@ -571,13 +609,16 @@ private fun SearchEntityRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SourceBadge(source = source)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

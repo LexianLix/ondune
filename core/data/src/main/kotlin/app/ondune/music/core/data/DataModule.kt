@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.room.Room
 import app.ondune.music.core.network.Gateway
 import app.ondune.music.core.network.LoginProtocol
+import app.ondune.music.core.network.NetEaseApi
 import app.ondune.music.core.network.PublicWebApi
+import app.ondune.music.core.network.ShareLinkParser
 import app.ondune.music.core.network.StreamProtocol
 import dagger.Binds
 import dagger.Module
@@ -57,12 +59,15 @@ internal object DataModule {
     @Provides @Singleton fun web(http: OkHttpClient) = PublicWebApi(http)
     @Provides @Singleton fun login(http: OkHttpClient, gateway: Gateway) = LoginProtocol(http, gateway)
     @Provides @Singleton fun audio(gateway: Gateway) = StreamProtocol(gateway)
+    @Provides @Singleton fun netEase(http: OkHttpClient) = NetEaseApi(http)
+    @Provides @Singleton fun shareParser(http: OkHttpClient) = ShareLinkParser(http)
 }
 
 @Module
 @InstallIn(SingletonComponent::class)
 internal interface RepositoryBindings {
     @Binds fun auth(repository: AccountRepository): AuthRepository
+    @Binds fun multiPlatform(repository: MultiPlatformCoordinator): MultiPlatformRepository
     @Binds fun home(repository: CatalogRepositories): HomeRepository
     @Binds fun browse(repository: CatalogRepositories): BrowseRepository
     @Binds fun search(repository: CatalogRepositories): SearchRepository

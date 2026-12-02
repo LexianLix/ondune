@@ -7,11 +7,13 @@ import app.ondune.music.core.data.BrowseRepository
 import app.ondune.music.core.data.DownloadRepository
 import app.ondune.music.core.data.HomeRepository
 import app.ondune.music.core.data.LibraryRepository
+import app.ondune.music.core.data.MultiPlatformRepository
 import app.ondune.music.core.data.SearchRepository
 import app.ondune.music.core.data.SettingsRepository
 import app.ondune.music.core.model.Album
 import app.ondune.music.core.model.Artist
 import app.ondune.music.core.model.ArtistDetails
+import app.ondune.music.core.model.AudioSource
 import app.ondune.music.core.model.AuthState
 import app.ondune.music.core.model.Chart
 import app.ondune.music.core.model.DownloadTask
@@ -226,6 +228,7 @@ data class SearchUiState(
     val query: String = "",
     val submittedQuery: String = "",
     val activeType: SearchType = SearchType.SONG,
+    val activeSource: AudioSource? = null,
     val hotKeywords: List<SearchSuggestion> = emptyList(),
     val suggestions: List<SearchSuggestion> = emptyList(),
     val searching: Boolean = false,
@@ -251,7 +254,7 @@ class SearchViewModel @Inject constructor(
             settingsRepository.useMockData.collect {
                 loadHotKeywords()
                 if (_uiState.value.submittedQuery.isNotBlank()) {
-                    submitSearch(_uiState.value.submittedQuery, _uiState.value.activeType)
+                    submitSearch(_uiState.value.submittedQuery, _uiState.value.activeType, _uiState.value.activeSource)
                 }
             }
         }
@@ -285,7 +288,11 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    fun submitSearch(query: String = _uiState.value.query, type: SearchType = _uiState.value.activeType) {
+    fun submitSearch(
+        query: String = _uiState.value.query,
+        type: SearchType = _uiState.value.activeType,
+        source: AudioSource? = _uiState.value.activeSource,
+    ) {
         val clean = query.trim()
         if (clean.isEmpty()) return
         suggestionJob?.cancel()
@@ -294,12 +301,13 @@ class SearchViewModel @Inject constructor(
             query = clean,
             submittedQuery = clean,
             activeType = type,
+            activeSource = source,
             suggestions = emptyList(),
             searching = true,
             error = null,
         )
         searchJob = viewModelScope.launch {
-            runCatching { searchRepository.search(clean, type, page = 1, pageSize = 30) }
+            runCatching { searchRepository.searchBySource(clean, type, source, page = 1, pageSize = 30) }
                 .onSuccess { res ->
                     _uiState.value = _uiState.value.copy(searching = false, result = res)
                 }
@@ -313,7 +321,15 @@ class SearchViewModel @Inject constructor(
         if (_uiState.value.activeType == type && _uiState.value.result != null) return
         _uiState.value = _uiState.value.copy(activeType = type)
         if (_uiState.value.submittedQuery.isNotBlank()) {
-            submitSearch(_uiState.value.submittedQuery, type)
+            submitSearch(_uiState.value.submittedQuery, type, _uiState.value.activeSource)
+        }
+    }
+
+    fun selectSource(source: AudioSource?) {
+        if (_uiState.value.activeSource == source && _uiState.value.result != null) return
+        _uiState.value = _uiState.value.copy(activeSource = source)
+        if (_uiState.value.submittedQuery.isNotBlank()) {
+            submitSearch(_uiState.value.submittedQuery, _uiState.value.activeType, source)
         }
     }
 
@@ -324,7 +340,7 @@ class SearchViewModel @Inject constructor(
         if (state.loadingMore || state.submittedQuery.isBlank()) return
         viewModelScope.launch {
             _uiState.value = state.copy(loadingMore = true)
-            runCatching { searchRepository.search(state.submittedQuery, state.activeType, page = next, pageSize = 30) }
+            runCatching { searchRepository.searchBySource(state.submittedQuery, state.activeType, state.activeSource, page = next, pageSize = 30) }
                 .onSuccess { page ->
                     val merged = current.copy(
                         page = page.page,
@@ -360,6 +376,7 @@ class SearchViewModel @Inject constructor(
 
 data class LibraryUiState(
     val loading: Boolean = true,
+    val importing: Boolean = false,
     val likedCount: Int = 0,
     val ownPlaylists: List<Playlist> = emptyList(),
     val collectedPlaylists: List<Playlist> = emptyList(),
@@ -371,6 +388,7 @@ data class LibraryUiState(
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
+    private val multiPlatformRepository: MultiPlatformRepository,
     private val settingsRepository: SettingsRepository,
     private val authRepository: AuthRepository,
 ) : ViewModel() {
@@ -386,11 +404,37 @@ class LibraryViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            combine(settingsRepository.useMockData, authRepository.state) { mock, auth ->
-                mock to (auth is AuthState.SignedIn)
+            combine(
+                settingsRepository.useMockData,
+                authRepository.state,
+                multiPlatformRepository.netEaseState,
+                multiPlatformRepository.localPlaylists,
+            ) { mock, auth, neAuth, locals ->
+                listOf(mock, auth is AuthState.SignedIn, neAuth is AuthState.SignedIn, locals.size)
             }.distinctUntilChanged().collect {
                 refresh()
             }
+        }
+    }
+
+    fun importPlaylistFromShare(shareText: String, onDone: (String) -> Unit) {
+        val clean = shareText.trim()
+        if (clean.isEmpty()) {
+            onDone("请粘贴歌单分享链接或分享文案")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(importing = true)
+            runCatching { multiPlatformRepository.importPlaylistFromShareText(clean) }
+                .onSuccess { pl ->
+                    _uiState.value = _uiState.value.copy(importing = false)
+                    refresh()
+                    onDone("已成功导入「${pl.title}」（${pl.trackCount} 首 · ${pl.source.label}）")
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(importing = false)
+                    onDone(err.toFriendlyMessage())
+                }
         }
     }
 
@@ -656,9 +700,11 @@ data class AuthUiState(
 @HiltViewModel
 class AuthViewModel @Inject constructor(
     private val authRepository: AuthRepository,
+    private val multiPlatformRepository: MultiPlatformRepository,
 ) : ViewModel() {
 
     val authState: StateFlow<AuthState> = authRepository.state
+    val netEaseAuthState: StateFlow<AuthState> = multiPlatformRepository.netEaseState
 
     private val _uiState = MutableStateFlow(AuthUiState())
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
@@ -873,7 +919,42 @@ class AuthViewModel @Inject constructor(
         cancelActiveQr()
         viewModelScope.launch {
             runCatching { authRepository.signOut() }
-            _uiState.value = AuthUiState(statusText = "已退出登录")
+            _uiState.value = AuthUiState(statusText = "已退出 QQ 音乐登录")
+        }
+    }
+
+    fun loginNetEaseWithCookie(rawCookie: String, onSuccess: () -> Unit) {
+        val clean = rawCookie.trim()
+        if (clean.isEmpty()) {
+            _uiState.value = _uiState.value.copy(error = "请先粘贴有效的网易云 Cookie 或 MUSIC_U")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, statusText = "正在验证网易云凭据…")
+            runCatching { multiPlatformRepository.loginNetEaseWithCookie(clean) }
+                .onSuccess { profile ->
+                    _uiState.value = AuthUiState(statusText = "已连接网易云账号「${profile.name}」")
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(busy = false, error = err.toFriendlyMessage(), statusText = null)
+                }
+        }
+    }
+
+    fun refreshNetEaseSession() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null)
+            runCatching { multiPlatformRepository.refreshNetEase() }
+                .onSuccess { _uiState.value = AuthUiState(statusText = "网易云凭据已刷新") }
+                .onFailure { _uiState.value = AuthUiState(error = it.toFriendlyMessage()) }
+        }
+    }
+
+    fun signOutNetEase() {
+        viewModelScope.launch {
+            runCatching { multiPlatformRepository.signOutNetEase() }
+            _uiState.value = AuthUiState(statusText = "已退出网易云登录")
         }
     }
 

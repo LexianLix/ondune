@@ -45,12 +45,16 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -132,6 +136,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val refreshSpin = remember { Animatable(0f) }
     var themeBtnCenter by remember { mutableStateOf(Offset.Zero) }
+    var activeChannel by remember { mutableStateOf(0) } // 0 = 音乐, 1 = 播客, 2 = 听书
     val dayOfMonth = remember { Calendar.getInstance().get(Calendar.DAY_OF_MONTH).toString() }
     val timeGreeting = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
@@ -298,7 +303,81 @@ fun HomeScreen(
                 }
             }
 
-            if (state.loading) {
+            // Top Channel Switcher (音乐 · 播客 · 听书) keeping symmetric bottom dock clean!
+            item("home_channel_bar") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val channels = listOf(
+                        Triple("音乐", Icons.Rounded.MusicNote, palette.accent),
+                        Triple("播客", Icons.Rounded.Podcasts, Color(0xFFA855F7)),
+                        Triple("听书", Icons.Rounded.MenuBook, Color(0xFFF97316)),
+                    )
+                    channels.forEachIndexed { idx, (label, icon, accent) ->
+                        val active = activeChannel == idx
+                        LiquidGlassSurface(
+                            shape = CircleShape,
+                            accentTint = if (active) accent else Color.Transparent,
+                            modifier = Modifier
+                                .height(38.dp)
+                                .applePressable(pressedScale = 0.94f) { activeChannel = idx },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (active) accent else palette.textSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = if (active) palette.textPrimary else palette.textSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (activeChannel == 1) {
+                item("channel_podcast_preview") {
+                    HomeUpcomingChannelCard(
+                        icon = Icons.Rounded.Podcasts,
+                        accent = Color(0xFFA855F7),
+                        badge = "Phase 3 · 播客引擎规划中",
+                        title = "播客订阅与长音频专属播放器",
+                        description = "支持任意 RSS / OPML 播客源、小宇宙单集链接解析，并原生集成跳过静音、±15s 快捷步进、0.5x–3.0x 独立倍速、Show Notes 章节目录与「本集播完定时」。",
+                        primaryLabel = "去多平台聚合搜索",
+                        onPrimary = onOpenSearch,
+                        secondaryLabel = "管理多平台账号",
+                        onSecondary = onOpenAccount,
+                    )
+                }
+            } else if (activeChannel == 2) {
+                item("channel_audiobook_preview") {
+                    HomeUpcomingChannelCard(
+                        icon = Icons.Rounded.Headphones,
+                        accent = Color(0xFFF97316),
+                        badge = "Phase 3–4 · 喜马拉雅与电子书",
+                        title = "喜马拉雅听书 · 有声书 · 离线阅读",
+                        description = "即将接入喜马拉雅账号与专辑同步、本地 M4B / MP3 章节有声书断点续播，以及 EPUB / TXT 电子书系统 TTS 伴听，全场景统一收纳进 Ondune 液态玻璃终端。",
+                        primaryLabel = "先逛 3D 唱片架",
+                        onPrimary = onOpenCdShelf,
+                        secondaryLabel = "管理多平台账号",
+                        onSecondary = onOpenAccount,
+                    )
+                }
+            } else if (state.loading) {
                 item("home_skeleton") { HomeLoadingSkeleton() }
             } else if (state.error != null && state.feed.daily.isEmpty() && state.feed.featured.isEmpty() && state.feed.newSongs.isEmpty()) {
                 item("home_error") {
@@ -1235,6 +1314,107 @@ private fun HomeLoadingSkeleton() {
         }
         repeat(4) {
             ShimmerBox(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(14.dp)))
+        }
+    }
+}
+
+@Composable
+private fun HomeUpcomingChannelCard(
+    icon: ImageVector,
+    accent: Color,
+    badge: String,
+    title: String,
+    description: String,
+    primaryLabel: String,
+    onPrimary: () -> Unit,
+    secondaryLabel: String,
+    onSecondary: () -> Unit,
+) {
+    val palette = OnduneColors.current
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(28.dp),
+        accentTint = accent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.18f))
+                        .border(1.dp, accent.copy(alpha = 0.4f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accent,
+                    )
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = palette.textPrimary,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(accent)
+                        .applePressable(pressedScale = 0.95f, onClick = onPrimary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = primaryLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                }
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .applePressable(pressedScale = 0.95f, onClick = onSecondary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = secondaryLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }

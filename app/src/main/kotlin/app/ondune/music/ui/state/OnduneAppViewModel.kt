@@ -7,6 +7,7 @@ import app.ondune.music.core.data.BrowseRepository
 import app.ondune.music.core.data.DownloadRepository
 import app.ondune.music.core.data.HomeRepository
 import app.ondune.music.core.data.LibraryRepository
+import app.ondune.music.core.data.MultiPlatformRepository
 import app.ondune.music.core.data.SettingsRepository
 import app.ondune.music.core.data.SongDetailRepository
 import app.ondune.music.core.model.AudioQuality
@@ -77,6 +78,7 @@ data class CommentsUiState(
 class OnduneAppViewModel @Inject constructor(
     private val player: PlayerController,
     private val authRepository: AuthRepository,
+    private val multiPlatformRepository: MultiPlatformRepository,
     private val homeRepository: HomeRepository,
     private val browseRepository: BrowseRepository,
     private val libraryRepository: LibraryRepository,
@@ -94,6 +96,7 @@ class OnduneAppViewModel @Inject constructor(
     val dspTelemetry: StateFlow<DspTelemetry> = player.dspTelemetry
     val updateState: StateFlow<UpdateUiState> = updateManager.state
     val authState: StateFlow<AuthState> = authRepository.state
+    val netEaseAuthState: StateFlow<AuthState> = multiPlatformRepository.netEaseState
     val useMockData: StateFlow<Boolean> = settingsRepository.useMockData
     val uiPrefs: StateFlow<UiPreferencesState> = uiPreferencesStore.state
     val userSettings: StateFlow<UserSettings> = settingsRepository.settings.stateIn(

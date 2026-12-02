@@ -279,6 +279,37 @@ fun EditorialSectionHeader(
     }
 }
 
+@Composable
+fun SourceBadge(
+    source: app.ondune.music.core.model.AudioSource,
+    modifier: Modifier = Modifier,
+) {
+    val tint = when (source) {
+        app.ondune.music.core.model.AudioSource.QQ_MUSIC -> Color(0xFF10B981)
+        app.ondune.music.core.model.AudioSource.NETEASE -> Color(0xFFEF4444)
+        app.ondune.music.core.model.AudioSource.KUGOU -> Color(0xFF3B82F6)
+        app.ondune.music.core.model.AudioSource.KUWO -> Color(0xFFF59E0B)
+        app.ondune.music.core.model.AudioSource.XIMALAYA -> Color(0xFFF97316)
+        app.ondune.music.core.model.AudioSource.PODCAST_RSS -> Color(0xFFA855F7)
+        app.ondune.music.core.model.AudioSource.LOCAL -> Color(0xFF6366F1)
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(tint.copy(alpha = 0.14f))
+            .border(0.5.dp, tint.copy(alpha = 0.36f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 4.5.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = source.badge,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold),
+            color = tint,
+            maxLines = 1,
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongListRow(
@@ -290,6 +321,7 @@ fun SongListRow(
     modifier: Modifier = Modifier,
     trackNumber: Int? = null,
     showCover: Boolean = true,
+    showSourceBadge: Boolean = song.source != app.ondune.music.core.model.AudioSource.QQ_MUSIC,
 ) {
     val palette = OnduneColors.current
     val haptic = LocalHapticFeedback.current
@@ -371,6 +403,9 @@ fun SongListRow(
             }
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (showSourceBadge) {
+                    SourceBadge(source = song.source)
+                }
                 val topQuality = song.availableQualities.maxByOrNull { it.ordinal }
                 if (topQuality != null && topQuality.ordinal >= AudioQuality.SQ_FLAC.ordinal) {
                     QualityBadge(

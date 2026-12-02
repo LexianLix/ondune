@@ -77,6 +77,32 @@ internal class RemoteCatalog @Inject constructor(
     override suspend fun playlistSongs(id: String, page: Int, pageSize: Int) =
         playlistPage(id, page, pageSize)
 
+    suspend fun playlistInfoWithSongs(id: String): Pair<Playlist, List<Song>> {
+        val numericId = id.toLongOrNull() ?: fail(FailureKind.INVALID_RESPONSE, "QQ 音乐歌单 ID 无效")
+        val result = gateway.call("music.srfDissInfo.DissInfo", "CgiGetDiss", buildJsonObject {
+            put("disstid", numericId)
+            put("song_begin", 0)
+            put("song_num", 200)
+            put("tag", true)
+            put("userinfo", true)
+            put("orderlist", true)
+        }, null)
+        checkDiss(result)
+        val songs = result.rows("songlist").mapNotNull { it.song() }
+        val info = result["dirinfo"] as? JsonObject
+        val title = info?.text("title")?.takeIf { it.isNotBlank() } ?: "QQ 导入歌单 #$id"
+        val cover = info?.text("picurl")?.takeIf { it.isNotBlank() } ?: songs.firstOrNull()?.coverUrl
+        val desc = info?.text("desc").orEmpty()
+        return Playlist(
+            id = id,
+            title = title,
+            coverUrl = cover,
+            description = desc,
+            trackCount = songs.size,
+            source = AudioSource.QQ_MUSIC,
+        ) to songs
+    }
+
     private suspend fun playlistPage(id: String, page: Int, pageSize: Int, session: MusicSession? = null): Page<Song> {
         val start = offset(page, pageSize)
         val result = gateway.call("music.srfDissInfo.DissInfo", "CgiGetDiss", buildJsonObject {

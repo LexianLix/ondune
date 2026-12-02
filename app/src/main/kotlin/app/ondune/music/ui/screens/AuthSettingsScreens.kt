@@ -1,12 +1,17 @@
 package app.ondune.music.ui.screens
 
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -123,15 +128,19 @@ fun AccountScreen(
     onMessage: (String) -> Unit,
 ) {
     val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val netEaseState by viewModel.netEaseAuthState.collectAsStateWithLifecycle()
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
     val palette = OnduneColors.current
     val context = LocalContext.current
 
+    var selectedPlatform by remember { mutableIntStateOf(0) } // 0 = QQ 音乐, 1 = 网易云音乐, 2 = 更多平台
     var loginTab by remember { mutableIntStateOf(0) } // 0 = 手机号, 1 = 扫码, 2 = Cookie
+    var neLoginTab by remember { mutableIntStateOf(0) } // 0 = 官方网页登录, 1 = Cookie / MUSIC_U
     var countryCode by remember { mutableStateOf("86") }
     var phoneInput by remember { mutableStateOf("") }
     var smsCodeInput by remember { mutableStateOf("") }
     var cookieInput by remember { mutableStateOf("") }
+    var neCookieInput by remember { mutableStateOf("") }
 
     DisposableEffect(Unit) {
         onDispose { viewModel.cancelActiveQr() }
@@ -151,14 +160,257 @@ fun AccountScreen(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text("账号与授权", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
-                    Text("凭据仅使用 Android Keystore 本地加密保存", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Text("多平台账号中心", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
+                    Text("各平台凭据分槽位经 Android Keystore 本地加密保存", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                 }
             }
         }
 
-        // Signed-In Card
-        if (authState is AuthState.SignedIn) {
+        // Platform Switcher Pills (QQ 音乐 / 网易云音乐 / 酷狗·酷我·喜马拉雅)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val platforms = listOf(
+                    Triple("QQ 音乐", authState is AuthState.SignedIn, Color(0xFF10B981)),
+                    Triple("网易云音乐", netEaseState is AuthState.SignedIn, Color(0xFFEF4444)),
+                    Triple("更多平台", false, Color(0xFF6366F1)),
+                )
+                platforms.forEachIndexed { idx, (name, connected, dotColor) ->
+                    val active = selectedPlatform == idx
+                    LiquidGlassSurface(
+                        shape = RoundedCornerShape(16.dp),
+                        accentTint = if (active) dotColor else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .applePressable(pressedScale = 0.95f) {
+                                if (idx != 0) viewModel.cancelActiveQr()
+                                selectedPlatform = idx
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        ) {
+                            if (connected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor),
+                                )
+                            }
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = if (active) palette.textPrimary else palette.textSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selectedPlatform == 1) {
+            // ---------------- NetEase Cloud Music Account Section ----------------
+            if (netEaseState is AuthState.SignedIn) {
+                val current = netEaseState as AuthState.SignedIn
+                item {
+                    LiquidGlassSurface(
+                        shape = RoundedCornerShape(22.dp),
+                        accentTint = Color(0xFFEF4444),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OnduneArtwork(
+                                    url = current.user.avatarUrl,
+                                    contentDescription = current.user.name,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(56.dp),
+                                )
+                                Spacer(Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = current.user.name,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = palette.textPrimary,
+                                    )
+                                    Text(
+                                        text = "网易云音乐已连接 · 歌单 / 搜索 / 逐字歌词 / 评论同步生效",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = viewModel::refreshNetEaseSession,
+                                    enabled = !ui.busy,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("刷新凭据")
+                                }
+                                Button(
+                                    onClick = {
+                                        CookieManager.getInstance().removeAllCookies(null)
+                                        viewModel.signOutNetEase()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF453A)),
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    Text("退出登录", color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.surfaceElevated)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf("官方网页一键登录", "Cookie / MUSIC_U").forEachIndexed { idx, label ->
+                            val active = neLoginTab == idx
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (active) palette.primaryButtonBg else Color.Transparent)
+                                    .applePressable(pressedScale = 0.95f) { neLoginTab = idx },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (active) palette.primaryButtonFg else palette.textSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(palette.surface)
+                            .border(0.6.dp, palette.glassBorder, RoundedCornerShape(22.dp))
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        if (neLoginTab == 0) {
+                            Text(
+                                text = "网易云音乐官方网页登录",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                text = "在下方官方页面完成登录后，Ondune 会自动捕获本地会话并同步你的网易云歌单、无损权益与评论。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary,
+                            )
+                            NetEaseOfficialWebLoginBox(
+                                busy = ui.busy,
+                                onCookieCaptured = { captured ->
+                                    viewModel.loginNetEaseWithCookie(captured) {
+                                        onMessage("网易云账号已自动连接")
+                                    }
+                                },
+                                onManualCheckMissing = {
+                                    onMessage("暂未检测到登录态，请先在上方页面完成登录")
+                                },
+                            )
+                        } else {
+                            Text(
+                                text = "导入网易云 MUSIC_U 凭据",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                text = "粘贴完整网易云 Cookie 或单独的 MUSIC_U 值，全程掩码处理，仅存于本机 Keystore。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary,
+                            )
+                            OutlinedTextField(
+                                value = neCookieInput,
+                                onValueChange = { neCookieInput = it },
+                                placeholder = { Text("MUSIC_U=... 或直接粘贴 token") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                maxLines = 3,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Button(
+                                onClick = {
+                                    val snap = neCookieInput
+                                    viewModel.loginNetEaseWithCookie(snap) {
+                                        neCookieInput = ""
+                                        onMessage("网易云凭据导入成功")
+                                    }
+                                },
+                                enabled = !ui.busy && neCookieInput.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                            ) {
+                                if (ui.busy) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                } else {
+                                    Text("验证并加密保存", color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (selectedPlatform == 2) {
+            // ---------------- Upcoming Platforms Overview ----------------
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    UpcomingPlatformCard(
+                        name = "酷狗音乐 / 酷我音乐",
+                        status = "歌单链接导入已可用 · 账号直连 Phase 2 接入中",
+                        detail = "现在即可在「我的 → 我的歌单 → 导入」中直接粘贴酷狗或酷我歌单分享链接，一键导入曲目并跨平台播放。",
+                        accent = Color(0xFF3B82F6),
+                    )
+                    UpcomingPlatformCard(
+                        name = "喜马拉雅 / 播客 RSS / 小宇宙",
+                        status = "Phase 3 接入中",
+                        detail = "即将支持 RSS / OPML 订阅、小宇宙单集解析、喜马拉雅有声书同步、跳过静音、±15s 快进快退与播完定时。",
+                        accent = Color(0xFFF97316),
+                    )
+                    UpcomingPlatformCard(
+                        name = "本地有声书与电子书 (M4B / EPUB)",
+                        status = "Phase 4 接入中",
+                        detail = "即将支持本地章节有声书断点续播，以及 EPUB / TXT 离线电子书 TTS 伴听模式。",
+                        accent = Color(0xFF8B5CF6),
+                    )
+                }
+            }
+        } else if (authState is AuthState.SignedIn) {
             val current = authState as AuthState.SignedIn
             item {
                 Column(
@@ -516,10 +768,133 @@ fun AccountScreen(
     }
 }
 
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun NetEaseOfficialWebLoginBox(
+    busy: Boolean,
+    onCookieCaptured: (String) -> Unit,
+    onManualCheckMissing: () -> Unit,
+) {
+    val palette = OnduneColors.current
+    var capturedOnce by remember { mutableStateOf(false) }
+
+    fun tryReadNetEaseCookie(): String? {
+        val cm = CookieManager.getInstance()
+        val c1 = cm.getCookie("https://music.163.com").orEmpty()
+        val c2 = cm.getCookie("https://y.music.163.com").orEmpty()
+        val combined = listOf(c1, c2).filter { it.isNotBlank() }.joinToString("; ")
+        return combined.takeIf { it.contains("MUSIC_U=") }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(360.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .border(0.6.dp, palette.glassBorder, RoundedCornerShape(16.dp)),
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        val cm = CookieManager.getInstance()
+                        cm.setAcceptCookie(true)
+                        cm.setAcceptThirdPartyCookies(this, true)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                if (!capturedOnce) {
+                                    val cookie = tryReadNetEaseCookie()
+                                    if (cookie != null) {
+                                        capturedOnce = true
+                                        onCookieCaptured(cookie)
+                                    }
+                                }
+                            }
+                        }
+                        loadUrl("https://music.163.com/m/login")
+                    }
+                },
+            )
+        }
+        Button(
+            onClick = {
+                val cookie = tryReadNetEaseCookie()
+                if (cookie != null) {
+                    capturedOnce = true
+                    onCookieCaptured(cookie)
+                } else {
+                    onManualCheckMissing()
+                }
+            },
+            enabled = !busy,
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().height(46.dp),
+        ) {
+            if (busy) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+            } else {
+                Text("我已完成登录，立即同步网易云账号", color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpcomingPlatformCard(
+    name: String,
+    status: String,
+    detail: String,
+    accent: Color,
+) {
+    val palette = OnduneColors.current
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        accentTint = accent,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(accent),
+                )
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = palette.textPrimary,
+                )
+            }
+            Text(
+                text = status,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = accent,
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     authState: AuthState,
+    netEaseAuthState: AuthState = AuthState.SignedOut,
     userSettings: UserSettings,
     uiPrefs: UiPreferencesState,
     dspTelemetry: DspTelemetry,
@@ -574,9 +949,15 @@ fun SettingsScreen(
             }
         }
 
-        // Section 1: Liquid Glass Account Hero Banner
+        // Section 1: Liquid Glass Multi-Platform Account Hero Banner
         item {
             val signedIn = authState as? AuthState.SignedIn
+            val neSignedIn = netEaseAuthState as? AuthState.SignedIn
+            val heroUser = signedIn?.user ?: neSignedIn?.user
+            val connectedLabel = buildList {
+                if (signedIn != null) add("QQ 音乐")
+                if (neSignedIn != null) add("网易云音乐")
+            }.joinToString(" · ")
             LiquidGlassSurface(
                 shape = RoundedCornerShape(26.dp),
                 modifier = Modifier
@@ -597,10 +978,10 @@ fun SettingsScreen(
                             .border(1.2.dp, palette.accent.copy(alpha = 0.45f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (signedIn != null && !signedIn.user.avatarUrl.isNullOrBlank()) {
+                        if (heroUser != null && !heroUser.avatarUrl.isNullOrBlank()) {
                             OnduneArtwork(
-                                url = signedIn.user.avatarUrl,
-                                contentDescription = signedIn.user.name,
+                                url = heroUser.avatarUrl,
+                                contentDescription = heroUser.name,
                                 shape = CircleShape,
                                 borderWidth = 0.dp,
                                 modifier = Modifier.fillMaxSize(),
@@ -612,13 +993,13 @@ fun SettingsScreen(
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = signedIn?.user?.name ?: "登录 QQ 音乐账号",
+                            text = heroUser?.name ?: "多平台账号中心",
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             color = palette.textPrimary,
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = if (signedIn != null) "已连接 · 点击管理或同步资料" else "支持手机号验证码、QQ/微信扫码与 Cookie",
+                            text = if (connectedLabel.isNotBlank()) "已连接：$connectedLabel · 点击管理多平台账号" else "支持 QQ 音乐、网易云音乐多账号同步登录",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textSecondary,
                         )
@@ -1036,13 +1417,13 @@ fun SettingsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "Ondune · 音潋  v0.6.0-alpha.1",
+                        text = "Ondune · 音潋  v0.7.0-alpha.1",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = palette.textPrimary,
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "纯原生 Kotlin · Jetpack Compose · True Liquid Glass · Media3",
+                        text = "多平台全能音频终端 · 纯原生 Kotlin · Liquid Glass · Media3",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textSecondary,
                     )

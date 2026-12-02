@@ -44,6 +44,12 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.platform.LocalContext
+import app.ondune.music.ui.graphics.SourceBadge
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -89,6 +95,7 @@ import app.ondune.music.ui.theme.applePressable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     authState: AuthState,
+    netEaseAuthState: AuthState = AuthState.SignedOut,
     atmosphere: ArtworkAtmosphere,
     useMockData: Boolean,
     libraryVersion: Long,
@@ -109,10 +116,18 @@ fun LibraryScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val recents by viewModel.recentPlays.collectAsStateWithLifecycle()
     val palette = OnduneColors.current
+    val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
     var activePlaylistTab by remember { mutableIntStateOf(0) } // 0 = 创建, 1 = 收藏
 
     val signedIn = authState as? AuthState.SignedIn
+    val neSignedIn = netEaseAuthState as? AuthState.SignedIn
+    val displayUser = signedIn?.user ?: neSignedIn?.user
+    val connectedPlatformsText = buildList {
+        if (signedIn != null) add("QQ 音乐")
+        if (neSignedIn != null) add("网易云")
+    }.joinToString(" · ")
     val likedHeroCover = recents.firstOrNull()?.song?.coverUrl
         ?: state.collectedPlaylists.firstOrNull()?.coverUrl
         ?: state.ownPlaylists.firstOrNull()?.coverUrl
@@ -188,10 +203,10 @@ fun LibraryScreen(
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (signedIn != null && !signedIn.user.avatarUrl.isNullOrBlank()) {
+                        if (displayUser != null && !displayUser.avatarUrl.isNullOrBlank()) {
                             OnduneArtwork(
-                                url = signedIn.user.avatarUrl,
-                                contentDescription = signedIn.user.name,
+                                url = displayUser.avatarUrl,
+                                contentDescription = displayUser.name,
                                 shape = CircleShape,
                                 borderWidth = 0.dp,
                                 modifier = Modifier.fillMaxSize(),
@@ -203,7 +218,7 @@ fun LibraryScreen(
                     Spacer(Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = signedIn?.user?.name ?: "点击登录 QQ 音乐",
+                            text = displayUser?.name ?: "连接音乐平台账号",
                             style = MaterialTheme.typography.displaySmall.copy(fontSize = 27.sp, fontWeight = FontWeight.ExtraBold),
                             color = palette.textPrimary,
                             maxLines = 1,
@@ -215,11 +230,11 @@ fun LibraryScreen(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(if (signedIn != null && !useMockData) Color(0xFF34D399) else palette.accent)
+                                    .background(if (displayUser != null && !useMockData) Color(0xFF34D399) else palette.accent)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (signedIn != null) "QQ 音乐 · 账号已同步" else "未登录 · 点击登录同步歌单与喜欢",
+                                text = if (connectedPlatformsText.isNotBlank()) "$connectedPlatformsText · 账号已同步" else "支持 QQ 音乐、网易云音乐多账号同步",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = palette.textSecondary,
                                 maxLines = 1,
@@ -496,17 +511,33 @@ fun LibraryScreen(
                         style = MaterialTheme.typography.headlineMedium,
                         color = palette.textPrimary,
                     )
-                    LiquidGlassSurface(
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.applePressable(pressedScale = 0.92f) { showCreateDialog = true },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LiquidGlassSurface(
+                            shape = RoundedCornerShape(16.dp),
+                            accentTint = Color(0xFF38BDF8),
+                            modifier = Modifier.applePressable(pressedScale = 0.92f) { showImportDialog = true },
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "新建歌单", tint = palette.accent, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("新建", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Link, contentDescription = "导入歌单", tint = Color(0xFF38BDF8), modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("导入", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                            }
+                        }
+                        LiquidGlassSurface(
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.applePressable(pressedScale = 0.92f) { showCreateDialog = true },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "新建歌单", tint = palette.accent, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("新建", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                            }
                         }
                     }
                 }
@@ -659,6 +690,74 @@ fun LibraryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCreateDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showImportDialog) {
+        var shareInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { if (!state.importing) showImportDialog = false },
+            title = { Text("跨平台歌单导入") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "支持粘贴 QQ 音乐、网易云音乐、酷狗音乐、酷我音乐 的歌单分享链接或完整分享文案，导入后生成混源歌单并可直接播放。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                    OutlinedTextField(
+                        value = shareInput,
+                        onValueChange = { shareInput = it },
+                        placeholder = { Text("粘贴分享文案或 https://... 链接") },
+                        maxLines = 4,
+                        enabled = !state.importing,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            enabled = !state.importing,
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                if (clip.isNotBlank()) {
+                                    shareInput = clip
+                                } else {
+                                    onMessage("剪贴板为空")
+                                }
+                            },
+                        ) { Text("从剪贴板粘贴") }
+                        if (state.importing) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text("正在解析导入…", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.importing && shareInput.isNotBlank(),
+                    onClick = {
+                        viewModel.importPlaylistFromShare(shareInput) { msg ->
+                            onMessage(msg)
+                            if (msg.startsWith("已成功导入")) {
+                                showImportDialog = false
+                            }
+                        }
+                    },
+                ) { Text("开始导入") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !state.importing,
+                    onClick = { showImportDialog = false },
+                ) { Text("取消") }
             },
         )
     }
@@ -819,12 +918,19 @@ private fun PlaylistTwoColumnGrid(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 3.dp),
                             )
-                            Text(
-                                text = "${playlist.trackCount} 首歌曲",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.textSecondary,
+                            Row(
                                 modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
-                            )
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                SourceBadge(source = playlist.source)
+                                Text(
+                                    text = "${playlist.trackCount} 首",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }

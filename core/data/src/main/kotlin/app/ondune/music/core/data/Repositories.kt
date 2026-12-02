@@ -37,6 +37,24 @@ interface SearchRepository {
     suspend fun hotKeywords(): List<SearchSuggestion>
     suspend fun suggestions(query: String): List<SearchSuggestion>
     suspend fun search(query: String, type: SearchType, page: Int = 1, pageSize: Int = 30): SearchResult
+    suspend fun searchBySource(
+        query: String,
+        type: SearchType,
+        sourceFilter: AudioSource?,
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): SearchResult = search(query, type, page, pageSize)
+}
+
+interface MultiPlatformRepository {
+    val netEaseState: StateFlow<AuthState>
+    val localPlaylists: StateFlow<List<LocalPlaylist>>
+    suspend fun loginNetEaseWithCookie(cookie: String): UserProfile
+    suspend fun refreshNetEase(): UserProfile
+    suspend fun signOutNetEase()
+    suspend fun importPlaylistFromShareText(input: String): Playlist
+    suspend fun createLocalPlaylist(title: String): Playlist
+    suspend fun deleteLocalPlaylist(id: String)
 }
 
 interface LibraryRepository {

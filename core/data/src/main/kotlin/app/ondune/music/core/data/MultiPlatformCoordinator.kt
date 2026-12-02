@@ -1,0 +1,69 @@
+package app.ondune.music.core.data
+
+import app.ondune.music.core.model.AudioSource
+import app.ondune.music.core.model.AuthState
+import app.ondune.music.core.model.FailureKind
+import app.ondune.music.core.model.LocalPlaylist
+import app.ondune.music.core.model.OnduneException
+import app.ondune.music.core.model.Playlist
+import app.ondune.music.core.model.UserProfile
+import app.ondune.music.core.network.NetEaseApi
+import app.ondune.music.core.network.ShareLinkParser
+import kotlinx.coroutines.flow.StateFlow
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+internal class MultiPlatformCoordinator @Inject constructor(
+    private val hub: MultiPlatformAccountHub,
+    private val localStore: LocalPlaylistStore,
+    private val shareLinkParser: ShareLinkParser,
+    private val netEaseApi: NetEaseApi,
+    private val remoteCatalog: RemoteCatalog,
+) : MultiPlatformRepository {
+
+    override val netEaseState: StateFlow<AuthState> = hub.netEaseState
+    override val localPlaylists: StateFlow<List<LocalPlaylist>> = localStore.playlists
+
+    override suspend fun loginNetEaseWithCookie(cookie: String): UserProfile =
+        hub.loginNetEaseWithCookie(cookie)
+
+    override suspend fun refreshNetEase(): UserProfile =
+        hub.refreshNetEase()
+
+    override suspend fun signOutNetEase() =
+        hub.signOutNetEase()
+
+    override suspend fun importPlaylistFromShareText(input: String): Playlist {
+        val target = shareLinkParser.resolveShareTarget(input)
+        val (playlist, songs) = when (target.source) {
+            AudioSource.QQ_MUSIC -> remoteCatalog.playlistInfoWithSongs(target.remoteId)
+            AudioSource.NETEASE -> {
+                val id = target.remoteId.toLongOrNull()
+                    ?: throw OnduneException(FailureKind.INVALID_RESPONSE, "网易云歌单 ID 无效")
+                netEaseApi.playlistDetail(id, hub.currentNetEaseCookie())
+            }
+            AudioSource.KUGOU -> shareLinkParser.fetchKuGouPlaylist(target.remoteId)
+            AudioSource.KUWO -> shareLinkParser.fetchKuWoPlaylist(target.remoteId)
+            else -> throw OnduneException(FailureKind.UNAVAILABLE, "暂不支持导入该平台歌单")
+        }
+        if (songs.isEmpty()) {
+            throw OnduneException(FailureKind.UNAVAILABLE, "该歌单暂无可导入曲目（可能为私密歌单）")
+        }
+        val saved = localStore.saveImported(
+            title = playlist.title,
+            source = target.source,
+            coverUrl = playlist.coverUrl,
+            description = playlist.description.ifBlank { "从 ${target.source.label} 导入 · 共 ${songs.size} 首" },
+            songs = songs,
+        )
+        return saved.toPlaylist()
+    }
+
+    override suspend fun createLocalPlaylist(title: String): Playlist =
+        localStore.createLocal(title).toPlaylist()
+
+    override suspend fun deleteLocalPlaylist(id: String) {
+        localStore.delete(id)
+    }
+}

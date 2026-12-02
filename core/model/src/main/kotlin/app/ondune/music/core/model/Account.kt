@@ -7,6 +7,11 @@ sealed interface AuthState {
     data object Expired : AuthState
 }
 
+data class PlatformAccountState(
+    val source: AudioSource,
+    val authState: AuthState = AuthState.SignedOut,
+)
+
 enum class LoginProvider { QQ, WECHAT }
 enum class QrLoginStatus { WAITING_FOR_SCAN, WAITING_FOR_CONFIRMATION, COMPLETED, EXPIRED, CANCELLED }
 
