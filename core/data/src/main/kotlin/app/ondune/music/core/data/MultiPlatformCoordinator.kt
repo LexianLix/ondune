@@ -188,10 +188,13 @@ internal class MultiPlatformCoordinator @Inject constructor(
         podcastRssApi.searchDirectory(query)
 
     override suspend fun searchXimalayaAudiobooks(query: String): List<PodcastDirectoryItem> =
-        ximalayaApi.searchAlbums(query, 1, 20)
+        ximalayaApi.searchAlbums(query, 1, 20, hub.currentXimalayaCookie())
 
     override suspend fun hotXimalayaAudiobooks(): List<PodcastDirectoryItem> =
-        ximalayaApi.hotAudiobooks()
+        ximalayaApi.hotAudiobooks(hub.currentXimalayaCookie())
+
+    override suspend fun ximalayaUserSubscriptions(): List<PodcastDirectoryItem> =
+        ximalayaApi.userSubscriptions(hub.currentXimalayaCookie())
 
     override suspend fun subscribeXimalayaAlbum(albumId: String): PodcastFeed {
         val (feed, _) = ximalayaApi.albumTracks(albumId, 1, 60, hub.currentXimalayaCookie())

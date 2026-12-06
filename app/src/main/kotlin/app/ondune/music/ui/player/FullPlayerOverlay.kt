@@ -267,9 +267,9 @@ fun FullPlayerOverlay(
                         .fillMaxSize()
                         .background(
                             Brush.radialGradient(
-                                0.0f to Color(0x8A4E525A),
-                                0.48f to Color(0xBD292C33),
-                                1.0f to Color(0xE816181D),
+                                0.0f to Color(0x2A181C26),
+                                0.52f to Color(0x6E12151E),
+                                1.0f to Color(0xB80B0D14),
                             ),
                         ),
                 )

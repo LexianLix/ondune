@@ -61,21 +61,28 @@ private val atmosphereCache: MutableMap<String, ArtworkAtmosphere> = Collections
 
 private fun Color.tuneForLiquidBackdrop(maxLum: Float, minLum: Float): Color {
     val lum = luminance()
+    // Preserve vivid hue saturation instead of crushing bright album art to dull grey!
     return when {
         lum > maxLum -> Color(
-            red = (red * 0.66f).coerceIn(0f, 1f),
-            green = (green * 0.66f).coerceIn(0f, 1f),
-            blue = (blue * 0.66f).coerceIn(0f, 1f),
+            red = (red * 0.80f).coerceIn(0f, 1f),
+            green = (green * 0.80f).coerceIn(0f, 1f),
+            blue = (blue * 0.80f).coerceIn(0f, 1f),
             alpha = 1f,
         )
         lum < minLum -> Color(
-            red = (red + 0.14f).coerceIn(0f, 1f),
-            green = (green + 0.13f).coerceIn(0f, 1f),
-            blue = (blue + 0.18f).coerceIn(0f, 1f),
+            red = (red + 0.16f).coerceIn(0f, 1f),
+            green = (green + 0.14f).coerceIn(0f, 1f),
+            blue = (blue + 0.20f).coerceIn(0f, 1f),
             alpha = 1f,
         )
         else -> this
     }
+}
+
+private fun Color.saturationScore(): Float {
+    val maxC = maxOf(red, green, blue)
+    val minC = minOf(red, green, blue)
+    return if (maxC <= 0.001f) 0f else (maxC - minC) / maxC
 }
 
 private suspend fun extractAtmosphere(context: Context, coverUrl: String?): ArtworkAtmosphere {
@@ -84,25 +91,31 @@ private suspend fun extractAtmosphere(context: Context, coverUrl: String?): Artw
     return withContext(Dispatchers.Default) {
         runCatching {
             val loader = SingletonImageLoader.get(context)
+            val normalizedUrl = if (coverUrl.startsWith("http://")) {
+                "https://" + coverUrl.removePrefix("http://")
+            } else coverUrl
             val request = ImageRequest.Builder(context)
-                .data(coverUrl)
+                .data(normalizedUrl)
                 .size(160)
                 .allowHardware(false)
                 .build()
             val result = loader.execute(request) as? SuccessResult ?: return@runCatching ArtworkAtmosphere()
             val bitmap: Bitmap = result.image.toBitmap()
-            val palette = Palette.from(bitmap).maximumColorCount(16).generate()
+            val palette = Palette.from(bitmap).maximumColorCount(24).generate()
             val vibrant = palette.vibrantSwatch?.rgb?.let(::Color)
             val darkVibrant = palette.darkVibrantSwatch?.rgb?.let(::Color)
             val muted = palette.mutedSwatch?.rgb?.let(::Color)
             val darkMuted = palette.darkMutedSwatch?.rgb?.let(::Color)
             val lightVibrant = palette.lightVibrantSwatch?.rgb?.let(::Color)
             val dominant = palette.dominantSwatch?.rgb?.let(::Color)
+            val richest = palette.swatches
+                .map { Color(it.rgb) }
+                .maxByOrNull { it.saturationScore() }
 
-            val c1 = (vibrant ?: darkVibrant ?: dominant ?: Color(0xFF285E7A)).tuneForLiquidBackdrop(0.46f, 0.14f)
-            val c2 = (darkMuted ?: darkVibrant ?: Color(0xFF132033)).tuneForLiquidBackdrop(0.26f, 0.07f)
-            val c3 = (muted ?: dominant ?: Color(0xFF344C6E)).tuneForLiquidBackdrop(0.42f, 0.12f)
-            val c4 = (lightVibrant ?: vibrant ?: dominant ?: Color(0xFF5D92B0)).tuneForLiquidBackdrop(0.56f, 0.18f)
+            val c1 = (vibrant ?: richest ?: darkVibrant ?: dominant ?: Color(0xFF285E7A)).tuneForLiquidBackdrop(0.62f, 0.16f)
+            val c2 = (darkVibrant ?: darkMuted ?: dominant ?: Color(0xFF132033)).tuneForLiquidBackdrop(0.36f, 0.10f)
+            val c3 = (lightVibrant ?: muted ?: richest ?: dominant ?: Color(0xFF344C6E)).tuneForLiquidBackdrop(0.66f, 0.18f)
+            val c4 = (richest ?: lightVibrant ?: vibrant ?: dominant ?: Color(0xFF5D92B0)).tuneForLiquidBackdrop(0.72f, 0.22f)
 
             ArtworkAtmosphere(c1, c2, c3, c4).also { atmosphereCache[coverUrl] = it }
         }.getOrElse { ArtworkAtmosphere() }

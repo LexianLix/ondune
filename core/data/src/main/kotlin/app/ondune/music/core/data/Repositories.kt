@@ -93,6 +93,7 @@ interface MultiPlatformRepository {
     suspend fun searchPodcastDirectory(query: String): List<PodcastDirectoryItem>
     suspend fun searchXimalayaAudiobooks(query: String): List<PodcastDirectoryItem>
     suspend fun hotXimalayaAudiobooks(): List<PodcastDirectoryItem>
+    suspend fun ximalayaUserSubscriptions(): List<PodcastDirectoryItem>
     suspend fun subscribeXimalayaAlbum(albumId: String): PodcastFeed
 }
 

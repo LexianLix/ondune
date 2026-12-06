@@ -279,7 +279,7 @@ fun HomeScreen(
                     AudiobookChannelSection(
                         state = state,
                         feeds = podcastFeeds,
-                        onEnsureHotLoaded = viewModel::loadXimalayaHotIfNeeded,
+                        onEnsureHotLoaded = { viewModel.loadXimalayaHotIfNeeded(force = true) },
                         onSearchXimalaya = { q -> viewModel.searchXimalaya(q, onMessage) },
                         onOpenOrSubscribeAlbum = { item ->
                             viewModel.subscribeXimalayaAlbum(item.feedUrl) { msg, feed ->
@@ -333,7 +333,10 @@ fun HomeScreen(
             } else {
                 val feed = state.feed
                 val dailyOrNew = feed.daily.ifEmpty { feed.newSongs.take(30) }
-                val radarOrFallback = feed.radar.ifEmpty { feed.daily }.ifEmpty { feed.newSongs }
+                // Merge radar + daily + newSongs (deduplicated) so "为你推荐" ALWAYS has 18 songs (6 swipeable columns) instead of 5!
+                val radarOrFallback = (feed.radar + feed.daily + feed.newSongs)
+                    .distinctBy { it.mid }
+                    .take(18)
 
                 // Clean 2-Card Editorial Hero: 每日推荐 + 猜你喜欢 (zero duplicate shortcut strips!)
                 item("home_hero_cards") {
@@ -417,7 +420,7 @@ fun HomeScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             EditorialSectionHeader(title = "为你推荐")
 
-                            val columns = radarOrFallback.take(12).chunked(3)
+                            val columns = radarOrFallback.take(18).chunked(3)
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 20.dp),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),

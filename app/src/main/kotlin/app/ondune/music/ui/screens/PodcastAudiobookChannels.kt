@@ -412,6 +412,25 @@ fun AudiobookChannelSection(
             }
         }
 
+        if (state.ximalayaMySubs.isNotEmpty() && state.ximalayaSearchResults.isEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                EditorialSectionHeader(title = "我的喜马拉雅订阅", subtitle = "${state.ximalayaMySubs.size} 部")
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    state.ximalayaMySubs.forEach { item ->
+                        DirectoryResultCard(
+                            item = item,
+                            actionLabel = "收听",
+                            accent = Color(0xFFF97316),
+                            onAction = { onOpenOrSubscribeAlbum(item) },
+                        )
+                    }
+                }
+            }
+        }
+
         val listToShow = state.ximalayaSearchResults.ifEmpty { state.ximalayaHot }
         if (listToShow.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -427,6 +446,30 @@ fun AudiobookChannelSection(
                             accent = Color(0xFFF97316),
                             onAction = { onOpenOrSubscribeAlbum(item) },
                         )
+                    }
+                }
+            }
+        } else if (!state.ximalayaLoading && !state.podcastBusy && state.ximalayaMySubs.isEmpty()) {
+            val palette = OnduneColors.current
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = state.ximalayaError ?: "暂无喜马拉雅有声书推荐，可直接在上方搜索书名",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                    TextButton(onClick = onEnsureHotLoaded) {
+                        Text("重新加载热门有声书", color = Color(0xFFF97316))
                     }
                 }
             }

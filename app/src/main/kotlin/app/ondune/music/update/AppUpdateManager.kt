@@ -58,6 +58,7 @@ class AppUpdateManager @Inject constructor(
     baseClient: OkHttpClient,
 ) {
     companion object {
+        private const val EDGE_RELEASE_API = "https://myhexu.xyz/api/release/ondune"
         private const val REPO_API = "https://api.github.com/repos/LexianLix/ondune/releases?per_page=10"
         private const val OWN_EDGE_APK_URL = "https://myhexu.xyz/dl/ondune"
         private val DOWNLOAD_MIRRORS = listOf(
@@ -79,7 +80,7 @@ class AppUpdateManager @Inject constructor(
 
     fun currentVersionName(): String = runCatching {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
-    }.getOrNull().orEmpty().ifBlank { "0.9.0-beta.1" }
+    }.getOrNull().orEmpty().ifBlank { "0.9.1-beta.1" }
 
     fun dismissDialog() {
         if (_state.value !is UpdateUiState.Downloading) {
@@ -101,16 +102,30 @@ class AppUpdateManager @Inject constructor(
         val ignored = prefs.getString("ignored_version", null)
 
         val result = runCatching {
-            val req = Request.Builder()
-                .url(REPO_API)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "Ondune-Android/$current")
-                .build()
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("GitHub 接口返回 HTTP ${resp.code}")
-                val body = resp.body?.string().orEmpty()
-                parseBestRelease(JSONArray(body))
+            var lastErr: Throwable? = null
+            var best: ReleaseUpdateInfo? = null
+            for (apiUrl in listOf(EDGE_RELEASE_API, REPO_API)) {
+                val attempt = runCatching {
+                    val req = Request.Builder()
+                        .url(apiUrl)
+                        .header("Accept", "application/vnd.github+json, application/json")
+                        .header("User-Agent", "Ondune-Android/$current")
+                        .build()
+                    http.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) error("更新接口返回 HTTP ${resp.code}")
+                        val body = resp.body?.string().orEmpty().trim()
+                        val array = if (body.startsWith("[")) JSONArray(body) else JSONArray().apply { put(org.json.JSONObject(body)) }
+                        parseBestRelease(array)
+                    }
+                }
+                val parsed = attempt.getOrNull()
+                if (parsed != null) {
+                    best = parsed
+                    break
+                }
+                lastErr = attempt.exceptionOrNull()
             }
+            best ?: throw (lastErr ?: IllegalStateException("未找到可用版本"))
         }
 
         result.onSuccess { latest ->
@@ -143,7 +158,7 @@ class AppUpdateManager @Inject constructor(
         var success = false
 
         val candidateUrls = buildList {
-            add(OWN_EDGE_APK_URL)
+            add("$OWN_EDGE_APK_URL?tag=${Uri.encode(info.tagName)}")
             DOWNLOAD_MIRRORS.forEach { prefix ->
                 add(if (prefix.isEmpty()) info.apkUrl else prefix + info.apkUrl)
             }
@@ -158,6 +173,10 @@ class AppUpdateManager @Inject constructor(
                     .build()
                 http.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    val ctype = resp.header("Content-Type").orEmpty().lowercase()
+                    if (ctype.contains("text/html") || ctype.contains("application/json")) {
+                        error("镜像返回非安装包响应 ($ctype)")
+                    }
                     val body = resp.body ?: error("空响应体")
                     val total = body.contentLength().takeIf { it > 0L } ?: info.apkSizeBytes
                     var downloaded = 0L

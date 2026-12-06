@@ -2,6 +2,7 @@ package app.ondune.music.ui.graphics
 
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -14,11 +15,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -26,8 +34,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import kotlin.math.cos
+import kotlin.math.sin
 import app.ondune.music.ui.theme.OnduneColors
 import app.ondune.music.ui.theme.applePressable
 import dev.chrisbanes.haze.HazeState
@@ -78,49 +91,123 @@ half4 main(float2 fragCoord) {
 fun AppAmbientMeshBackdrop(
     atmosphere: ArtworkAtmosphere,
     modifier: Modifier = Modifier,
+    coverUrl: String? = null,
+    isPlaying: Boolean = false,
+    audioEnergy: Float = 0f,
 ) {
     val palette = OnduneColors.current
-    val c1 by animateColorAsState(atmosphere.primary, tween(1100), label = "appAmb1")
-    val c2 by animateColorAsState(atmosphere.accent, tween(1100), label = "appAmb2")
-    val c3 by animateColorAsState(atmosphere.tertiary, tween(1100), label = "appAmb3")
+    val c1 by animateColorAsState(atmosphere.primary, tween(950), label = "appAmb1")
+    val c2 by animateColorAsState(atmosphere.accent, tween(950), label = "appAmb2")
+    val c3 by animateColorAsState(atmosphere.tertiary, tween(950), label = "appAmb3")
+    val c4 by animateColorAsState(atmosphere.secondary, tween(950), label = "appAmb4")
 
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .background(if (palette.isDark) Color(0xFF06070C) else Color(0xFFEEF1F8))
-    ) {
-        val alphaTop = if (palette.isDark) 0.50f else 0.34f
-        val alphaMid = if (palette.isDark) 0.36f else 0.24f
-        val alphaBot = if (palette.isDark) 0.42f else 0.28f
-        val alphaOrb = if (palette.isDark) 0.30f else 0.22f
+    // Gently drifting orbital mesh phase when music is playing so the backdrop feels truly alive
+    var driftPhase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (lastNanos != 0L) {
+                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+                    driftPhase += dt * 0.22f
+                }
+                lastNanos = now
+            }
+        }
+    }
 
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(c1.copy(alpha = alphaTop), Color.Transparent),
-                center = Offset(size.width * 0.12f, size.height * 0.06f),
-                radius = size.maxDimension * 0.62f,
+    val baseBg = if (palette.isDark) Color(0xFF07090F) else Color(0xFFF2F4F9)
+    Box(modifier = modifier.fillMaxSize().background(baseBg)) {
+        // Layer 1: Smoothly crossfading, ultra-blurred live album cover atmospheric wash
+        if (!coverUrl.isNullOrBlank()) {
+            Crossfade(
+                targetState = coverUrl,
+                animationSpec = tween(900),
+                label = "ambientCoverWash",
+                modifier = Modifier.fillMaxSize(),
+            ) { url ->
+                AsyncImage(
+                    model = url,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val s = 1.24f + audioEnergy.coerceIn(0f, 1f) * 0.05f
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .blur(radius = 74.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                        .alpha(if (palette.isDark) 0.42f else 0.24f),
+                )
+            }
+        }
+
+        // Layer 2: Drifting album-extracted aurora color mesh reacting subtly to music energy
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val energyBoost = audioEnergy.coerceIn(0f, 1f) * 0.14f
+            val alphaTop = (if (palette.isDark) 0.64f else 0.42f) + energyBoost
+            val alphaMid = (if (palette.isDark) 0.48f else 0.32f) + energyBoost * 0.7f
+            val alphaBot = (if (palette.isDark) 0.54f else 0.36f) + energyBoost * 0.6f
+            val alphaOrb = (if (palette.isDark) 0.40f else 0.28f) + energyBoost * 0.5f
+
+            val dx1 = 0.08f * sin(driftPhase)
+            val dy1 = 0.06f * cos(driftPhase * 0.8f)
+            val dx2 = 0.07f * cos(driftPhase * 0.9f)
+            val dy2 = 0.08f * sin(driftPhase * 0.7f)
+
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(c1.copy(alpha = alphaTop.coerceAtMost(0.85f)), Color.Transparent),
+                    center = Offset(size.width * (0.14f + dx1), size.height * (0.08f + dy1)),
+                    radius = size.maxDimension * 0.68f,
+                )
             )
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(c2.copy(alpha = alphaMid), Color.Transparent),
-                center = Offset(size.width * 0.90f, size.height * 0.24f),
-                radius = size.maxDimension * 0.56f,
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(c2.copy(alpha = alphaMid.coerceAtMost(0.75f)), Color.Transparent),
+                    center = Offset(size.width * (0.88f + dx2), size.height * (0.26f + dy2)),
+                    radius = size.maxDimension * 0.62f,
+                )
             )
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(c3.copy(alpha = alphaBot), Color.Transparent),
-                center = Offset(size.width * 0.18f, size.height * 0.68f),
-                radius = size.maxDimension * 0.60f,
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(c3.copy(alpha = alphaBot.coerceAtMost(0.75f)), Color.Transparent),
+                    center = Offset(size.width * (0.20f - dx2), size.height * (0.68f - dy1)),
+                    radius = size.maxDimension * 0.66f,
+                )
             )
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(c2.copy(alpha = alphaOrb), Color.Transparent),
-                center = Offset(size.width * 0.84f, size.height * 0.92f),
-                radius = size.maxDimension * 0.54f,
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(c4.copy(alpha = alphaOrb.coerceAtMost(0.68f)), Color.Transparent),
+                    center = Offset(size.width * (0.84f - dx1), size.height * (0.90f - dy2)),
+                    radius = size.maxDimension * 0.58f,
+                )
             )
+        }
+
+        // Layer 3: Refined readability scrim so typography & glass borders stay razor-crisp
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        if (palette.isDark) {
+                            listOf(
+                                Color(0x38080A12),
+                                Color(0x52080A12),
+                                Color(0x7806080E),
+                            )
+                        } else {
+                            listOf(
+                                Color(0x66F5F7FC),
+                                Color(0x88F4F6FB),
+                                Color(0xA8F2F4F9),
+                            )
+                        }
+                    )
+                )
         )
     }
 }

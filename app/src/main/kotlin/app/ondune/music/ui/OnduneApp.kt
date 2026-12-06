@@ -159,6 +159,7 @@ fun OnduneApp(
     val playback by appViewModel.playbackState.collectAsStateWithLifecycle()
     val dspTelemetry by appViewModel.dspTelemetry.collectAsStateWithLifecycle()
     val customEqGains by appViewModel.customEqGains.collectAsStateWithLifecycle()
+    val appAudioEnergy by appViewModel.audioEnergy.collectAsStateWithLifecycle()
     val updateState by appViewModel.updateState.collectAsStateWithLifecycle()
     val shelfSongs by appViewModel.shelfSongs.collectAsStateWithLifecycle()
     val shelfLoading by appViewModel.shelfLoading.collectAsStateWithLifecycle()
@@ -298,9 +299,12 @@ fun OnduneApp(
                         scaleY = backdropScale
                     }
             ) {
-            // Living pastel/obsidian ambient mesh canvas behind the entire app (Haze source for all Liquid Glass cards!)
+            // Living dynamic album-art + aurora mesh canvas behind the entire app (Haze source for all Liquid Glass cards!)
             AppAmbientMeshBackdrop(
                 atmosphere = atmosphere,
+                coverUrl = playback.song?.coverUrl,
+                isPlaying = playback.isPlaying,
+                audioEnergy = if (playback.isPlaying) appAudioEnergy * uiPrefs.audioReactiveMode.multiplier else 0f,
                 modifier = Modifier
                     .fillMaxSize()
                     .hazeSource(state = appBackdropHaze),

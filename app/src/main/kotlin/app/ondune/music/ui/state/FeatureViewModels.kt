@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -62,8 +63,10 @@ data class HomeUiState(
     val podcastSearching: Boolean = false,
     val podcastBusy: Boolean = false,
     val ximalayaHot: List<PodcastDirectoryItem> = emptyList(),
+    val ximalayaMySubs: List<PodcastDirectoryItem> = emptyList(),
     val ximalayaSearchResults: List<PodcastDirectoryItem> = emptyList(),
     val ximalayaLoading: Boolean = false,
+    val ximalayaError: String? = null,
 )
 
 @HiltViewModel
@@ -88,6 +91,18 @@ class HomeViewModel @Inject constructor(
             }.distinctUntilChanged().collect {
                 load(isRefresh = false)
             }
+        }
+        viewModelScope.launch {
+            multiPlatformRepository.ximalayaState
+                .map { it is AuthState.SignedIn }
+                .distinctUntilChanged()
+                .collect { signedIn ->
+                    if (signedIn) {
+                        loadXimalayaHotIfNeeded(force = true)
+                    } else {
+                        _uiState.value = _uiState.value.copy(ximalayaMySubs = emptyList())
+                    }
+                }
         }
     }
 
@@ -213,17 +228,30 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun loadXimalayaHotIfNeeded() {
-        if (_uiState.value.ximalayaHot.isNotEmpty() || _uiState.value.ximalayaLoading) return
+    fun loadXimalayaHotIfNeeded(force: Boolean = false) {
+        if (!force && _uiState.value.ximalayaHot.isNotEmpty()) return
+        if (_uiState.value.ximalayaLoading) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(ximalayaLoading = true)
-            runCatching { multiPlatformRepository.hotXimalayaAudiobooks() }
-                .onSuccess { items ->
-                    _uiState.value = _uiState.value.copy(ximalayaLoading = false, ximalayaHot = items)
+            _uiState.value = _uiState.value.copy(ximalayaLoading = true, ximalayaError = null)
+            runCatching {
+                coroutineScope {
+                    val hotDef = async { runCatching { multiPlatformRepository.hotXimalayaAudiobooks() }.getOrDefault(emptyList()) }
+                    val subsDef = async { runCatching { multiPlatformRepository.ximalayaUserSubscriptions() }.getOrDefault(emptyList()) }
+                    hotDef.await() to subsDef.await()
                 }
-                .onFailure {
-                    _uiState.value = _uiState.value.copy(ximalayaLoading = false)
-                }
+            }.onSuccess { (hot, subs) ->
+                _uiState.value = _uiState.value.copy(
+                    ximalayaLoading = false,
+                    ximalayaHot = hot,
+                    ximalayaMySubs = subs,
+                    ximalayaError = if (hot.isEmpty() && subs.isEmpty()) "暂时无法加载喜马拉雅推荐，请下拉或点下方重试" else null,
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    ximalayaLoading = false,
+                    ximalayaError = err.toFriendlyMessage(),
+                )
+            }
         }
     }
 
