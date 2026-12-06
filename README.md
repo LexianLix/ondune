@@ -1,20 +1,103 @@
-# Ondune · 音潋
+<div align="center">
+  <img src="docs/images/ondune-icon.png" alt="Ondune Icon" width="104" height="104" style="border-radius: 24px;" />
 
-Android 原生音乐客户端工程，应用 ID 为 `app.ondune.music`。前端入口位于 `:app`，其余模块提供 Kotlin 数据模型、QQ 音乐协议、Media3 播放与本地存储。默认未登录时进入模拟数据模式。
+  <h1>Ondune · 音潋</h1>
 
-- `:core:model` 公共数据类型
-- `:core:network` 网关、登录协议、歌词和播放授权
-- `:core:data` Hilt Repository、Room、凭据与缓存
-- `:core:player` Media3、后台会话、队列和播放进度
-- `:app` Hilt 与 Compose 占位入口
+  <p>
+    <strong>Native Android Music Client crafted with Kotlin, Jetpack Compose, AGSL Liquid-Glass Vinyl Shaders &amp; Media3.</strong>
+  </p>
 
-使用 JDK 17 与 Android SDK 35。Android Studio 也可通过 `local.properties` 指定 SDK。
+  <p>
+    <a href="README_ZH.md">简体中文</a> ·
+    <a href="#-highlights">Highlights</a> ·
+    <a href="#-architecture">Architecture</a> ·
+    <a href="#-build-from-source">Build</a> ·
+    <a href="docs/FRONTEND_HANDOFF.md">Integration Docs</a> ·
+    <a href="https://myhexu.xyz/">Author's Site</a>
+  </p>
 
-```sh
+  <p>
+    <img src="https://img.shields.io/badge/Android-12%2B%20(API%2031)-201E1D?style=flat-square&logo=android&logoColor=white" alt="Android 12+" />
+    <img src="https://img.shields.io/badge/Kotlin-2.1%20%2B%20Compose-1A636E?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin + Compose" />
+    <img src="https://img.shields.io/badge/Audio-Media3%20%2B%20Hilt%20%2B%20Room-D95D39?style=flat-square" alt="Media3 + Hilt + Room" />
+    <img src="https://img.shields.io/badge/UI-AGSL%20Shader%20%2B%20Haze-52525B?style=flat-square" alt="AGSL + Haze" />
+  </p>
+</div>
+
+<p align="center">
+  <img src="docs/images/ondune-vinyl.webp" width="196" alt="Liquid-Glass Vinyl Turntable" />
+  &nbsp;
+  <img src="docs/images/ondune-rack.webp" width="196" alt="3D Acrylic Record Rack" />
+  &nbsp;
+  <img src="docs/images/ondune-lyrics.webp" width="196" alt="Centered Lyrics & Wave Progress" />
+  &nbsp;
+  <img src="docs/images/ondune-library.webp" width="196" alt="Personal Library" />
+</p>
+
+---
+
+## ✨ Highlights
+
+- **Tactile Vinyl & Acrylic Craft**: Custom **AGSL RuntimeShader** liquid-glass vinyl turntable with interactive tonearm physics, 3D acrylic record rack browsing, and real-time album palette extraction (`Palette` + `Haze`).
+- **Focused Lyrics & Audio Engine**: Centered synchronized lyrics with wave progress bar, backed by **AndroidX Media3 (`ExoPlayer` + `MediaSession`)** for rock-solid background playback, queue orchestration, and lock-screen controls.
+- **Clean Multi-Module Android Architecture**: Strictly separated Kotlin/Gradle modules with Hilt DI, Room persistence, Coroutines Flow state management, and offline mock-data preview mode when signed out.
+- **Selectable Minimalist App Icons & Home Widget**: Built-in launcher icon themes (`Aurora`, `Obsidian`, `Opal`) and a 4×2 desktop playback widget.
+
+---
+
+## 🧠 Architecture
+
+```mermaid
+flowchart TB
+    App[":app\nJetpack Compose UI · AGSL Shaders · Widget · Navigation"]
+    Player[":core:player\nMedia3 ExoPlayer · Background Session · Queue & Progress"]
+    Data[":core:data\nHilt Repositories · Room Local Cache · Credentials"]
+    Net[":core:network\nGateway · Auth Protocol · Lyrics & Stream Resolution"]
+    Model[":core:model\nShared Immutable Kotlin Domain Models"]
+
+    App --> Player
+    App --> Data
+    Player --> Data
+    Data --> Net
+    App --> Model
+    Player --> Model
+    Data --> Model
+    Net --> Model
+```
+
+| Module | Responsibility |
+| :--- | :--- |
+| `:app` | Jetpack Compose screens, AGSL vinyl & liquid-glass motion, Hilt entry, 4×2 home widget |
+| `:core:player` | Media3 playback engine, foreground `MediaSession`, queue state & progress synchronization |
+| `:core:data` | Hilt repositories, Room database, local cache, secure credentials & mock preview fallback |
+| `:core:network` | OkHttp gateway, account login protocol, lyric fetching & playback authorization |
+| `:core:model` | Pure Kotlin shared domain types & serialization models |
+
+---
+
+## 🚀 Build from Source
+
+Requirements: **JDK 17** and **Android SDK 35** (configure `sdk.dir` in `local.properties`).
+
+```bash
+git clone https://github.com/LexianLix/ondune.git
+cd ondune
+
+# Debug build, unit tests & lint
 ./gradlew assembleDebug test lintDebug
+
+# Minified Release APK
 ./gradlew assembleRelease
 ```
 
-Windows 使用 `gradlew.bat`。APK 位于 `app/build/outputs/apk/`。接口及接入说明见 [前端交接](docs/FRONTEND_HANDOFF.md)。签名与流水线设置也在该文档中。
+On Windows, use `gradlew.bat`. Compiled APKs are output to `app/build/outputs/apk/`.
+For API integration, signing, and pipeline setup, see [docs/FRONTEND_HANDOFF.md](docs/FRONTEND_HANDOFF.md).
 
-本工程用于个人学习与自用。每次真实播放以 QQ 音乐返回的当前账号授权为准。
+---
+
+## 📌 Notice & More Projects
+
+This project is intended for personal learning and self-use. Real playback authorization is always governed by the active account's upstream entitlement; launching without signing in enters local mock-data mode.
+
+**More indie projects by [Lexian](https://myhexu.xyz/)**:
+[Ondune 音潋](https://github.com/LexianLix/ondune) · [Manxia 漫匣](https://github.com/LexianLix/manxia) · [Asteria](https://github.com/LexianLix/asteria) · [Echora 聆汐](https://github.com/LexianLix/echora)
