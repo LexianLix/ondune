@@ -19,6 +19,7 @@ import app.ondune.music.core.model.Chart
 import app.ondune.music.core.model.DownloadTask
 import app.ondune.music.core.model.HomeFeed
 import app.ondune.music.core.model.LoginProvider
+import app.ondune.music.core.model.NetEaseQrSession
 import app.ondune.music.core.model.Playlist
 import app.ondune.music.core.model.PlaylistCategory
 import app.ondune.music.core.model.PodcastDirectoryItem
@@ -539,6 +540,9 @@ class LibraryViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = emptyList(),
     )
+    val localAudioSongs: StateFlow<List<Song>> = multiPlatformRepository.localAudioSongs
+    val localScanning: StateFlow<Boolean> = multiPlatformRepository.localScanning
+    val subsonicState: StateFlow<AuthState> = multiPlatformRepository.subsonicState
 
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
@@ -549,12 +553,20 @@ class LibraryViewModel @Inject constructor(
                 settingsRepository.useMockData,
                 authRepository.state,
                 multiPlatformRepository.netEaseState,
+                multiPlatformRepository.subsonicState,
                 multiPlatformRepository.localPlaylists,
-            ) { mock, auth, neAuth, locals ->
-                listOf(mock, auth is AuthState.SignedIn, neAuth is AuthState.SignedIn, locals.size)
+            ) { mock, auth, neAuth, subAuth, locals ->
+                listOf(mock, auth is AuthState.SignedIn, neAuth is AuthState.SignedIn, subAuth is AuthState.SignedIn, locals.size)
             }.distinctUntilChanged().collect {
                 refresh()
             }
+        }
+    }
+
+    fun scanLocalAudio(onDone: (Int) -> Unit = {}) {
+        viewModelScope.launch {
+            val found = runCatching { multiPlatformRepository.scanLocalAudio() }.getOrDefault(emptyList())
+            onDone(found.size)
         }
     }
 
@@ -642,7 +654,7 @@ class LibraryViewModel @Inject constructor(
 // ---------------- Collection Detail ----------------
 
 enum class CollectionKind {
-    PLAYLIST, ALBUM, CHART, LIKED, RECENT, DAILY, RADAR, NEW_SONGS
+    PLAYLIST, ALBUM, CHART, LIKED, RECENT, DAILY, RADAR, NEW_SONGS, LOCAL_AUDIO, SUBSONIC_ALL
 }
 
 data class CollectionUiState(
@@ -663,6 +675,7 @@ class CollectionViewModel @Inject constructor(
     private val browseRepository: BrowseRepository,
     private val libraryRepository: LibraryRepository,
     private val homeRepository: HomeRepository,
+    private val multiPlatformRepository: MultiPlatformRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CollectionUiState())
@@ -701,6 +714,12 @@ class CollectionViewModel @Inject constructor(
                     CollectionKind.DAILY -> app.ondune.music.core.model.Page(homeRepository.home().daily)
                     CollectionKind.RADAR -> app.ondune.music.core.model.Page(homeRepository.home().radar)
                     CollectionKind.RECENT -> app.ondune.music.core.model.Page(emptyList())
+                    CollectionKind.LOCAL_AUDIO -> app.ondune.music.core.model.Page(
+                        multiPlatformRepository.localAudioSongs.value.ifEmpty { multiPlatformRepository.scanLocalAudio() }
+                    )
+                    CollectionKind.SUBSONIC_ALL -> app.ondune.music.core.model.Page(
+                        multiPlatformRepository.subsonicRandomSongs(80)
+                    )
                 }
             }.onSuccess { page ->
                 if (kind == CollectionKind.RECENT) {
@@ -829,12 +848,20 @@ class DownloadsViewModel @Inject constructor(
 
 // ---------------- Auth ----------------
 
+data class DetectedClipboardCookie(
+    val source: AudioSource,
+    val label: String,
+    val rawCookie: String,
+)
+
 data class AuthUiState(
     val qrSession: QrLoginSession? = null,
+    val netEaseQrSession: NetEaseQrSession? = null,
     val busy: Boolean = false,
     val statusText: String? = null,
     val error: String? = null,
     val phoneCooldownSec: Int = 0,
+    val netEasePhoneCooldownSec: Int = 0,
     val captchaSecurityUrl: String? = null,
 )
 
@@ -849,12 +876,214 @@ class AuthViewModel @Inject constructor(
     val kuGouAuthState: StateFlow<AuthState> = multiPlatformRepository.kuGouState
     val kuWoAuthState: StateFlow<AuthState> = multiPlatformRepository.kuWoState
     val ximalayaAuthState: StateFlow<AuthState> = multiPlatformRepository.ximalayaState
+    val subsonicAuthState: StateFlow<AuthState> = multiPlatformRepository.subsonicState
 
     private val _uiState = MutableStateFlow(AuthUiState())
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
     private var pollJob: Job? = null
+    private var netEasePollJob: Job? = null
     private var cooldownJob: Job? = null
+    private var netEaseCooldownJob: Job? = null
+
+    fun detectClipboardCredential(raw: String?): DetectedClipboardCookie? {
+        val text = raw?.trim()?.takeIf { it.length >= 16 } ?: return null
+        return when {
+            (text.contains("qqmusic_key=") || text.contains("qm_keyst=")) &&
+                (text.contains("uin=") || text.contains("qqmusic_uin=")) ->
+                DetectedClipboardCookie(AudioSource.QQ_MUSIC, "QQ 音乐凭据", text)
+            text.contains("MUSIC_U=") ->
+                DetectedClipboardCookie(AudioSource.NETEASE, "网易云音乐凭据", text)
+            text.contains("1&_token=") ->
+                DetectedClipboardCookie(AudioSource.XIMALAYA, "喜马拉雅凭据", text)
+            text.contains("KugooID=") || (text.contains("kg_mid=") && text.contains("t=")) ->
+                DetectedClipboardCookie(AudioSource.KUGOU, "酷狗音乐凭据", text)
+            text.contains("kw_token=") || (text.contains("userid=") && text.contains("websid=")) ->
+                DetectedClipboardCookie(AudioSource.KUWO, "酷我音乐凭据", text)
+            else -> null
+        }
+    }
+
+    fun importDetectedCredential(detected: DetectedClipboardCookie, onSuccess: (String) -> Unit) {
+        when (detected.source) {
+            AudioSource.QQ_MUSIC -> importCookie(detected.rawCookie) { onSuccess("已一键绑定 QQ 音乐账号") }
+            AudioSource.NETEASE -> loginNetEaseWithCookie(detected.rawCookie) { onSuccess("已一键绑定网易云音乐账号") }
+            AudioSource.KUGOU -> loginKuGouWithCookie(detected.rawCookie) { onSuccess("已一键绑定酷狗音乐账号") }
+            AudioSource.KUWO -> loginKuWoWithCookie(detected.rawCookie) { onSuccess("已一键绑定酷我音乐账号") }
+            AudioSource.XIMALAYA -> loginXimalayaWithCookie(detected.rawCookie) { onSuccess("已一键绑定喜马拉雅账号") }
+            else -> Unit
+        }
+    }
+
+    fun startNetEaseQr(onSuccess: () -> Unit) {
+        cancelNetEaseQr()
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, statusText = "正在获取网易云二维码…")
+            runCatching { multiPlatformRepository.beginNetEaseQr() }
+                .onSuccess { session ->
+                    _uiState.value = _uiState.value.copy(
+                        netEaseQrSession = session,
+                        busy = false,
+                        statusText = "请用网易云音乐 App 扫码（或保存二维码后打开网易云相册扫码）",
+                        error = null,
+                    )
+                    beginNetEaseQrPolling(session, onSuccess)
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(busy = false, error = err.toFriendlyMessage(), statusText = null)
+                }
+        }
+    }
+
+    private fun beginNetEaseQrPolling(initial: NetEaseQrSession, onSuccess: () -> Unit) {
+        netEasePollJob?.cancel()
+        netEasePollJob = viewModelScope.launch {
+            var current = initial
+            var netErrors = 0
+            while (isActive) {
+                delay(2_200L)
+                val poll = runCatching { multiPlatformRepository.pollNetEaseQr(current) }
+                val updated = poll.getOrNull()
+                if (updated == null) {
+                    if (++netErrors <= 5) continue
+                    _uiState.value = _uiState.value.copy(error = poll.exceptionOrNull()?.toFriendlyMessage())
+                    break
+                }
+                netErrors = 0
+                current = updated
+                when (updated.status) {
+                    QrLoginStatus.WAITING_FOR_SCAN -> {
+                        _uiState.value = _uiState.value.copy(netEaseQrSession = updated, error = null)
+                    }
+                    QrLoginStatus.WAITING_FOR_CONFIRMATION -> {
+                        val who = updated.scannedNickname?.let { "「$it」" }.orEmpty()
+                        _uiState.value = _uiState.value.copy(
+                            netEaseQrSession = updated,
+                            statusText = "已扫码${who}，请在网易云音乐 App 点击确认授权",
+                            error = null,
+                        )
+                    }
+                    QrLoginStatus.COMPLETED -> {
+                        _uiState.value = _uiState.value.copy(
+                            netEaseQrSession = null,
+                            statusText = "网易云音乐扫码登录成功",
+                            error = null,
+                        )
+                        onSuccess()
+                        break
+                    }
+                    QrLoginStatus.EXPIRED, QrLoginStatus.CANCELLED -> {
+                        _uiState.value = _uiState.value.copy(
+                            netEaseQrSession = updated,
+                            statusText = "网易云二维码已过期，请重新获取",
+                        )
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    fun pollNetEaseQrNow(onSuccess: () -> Unit) {
+        val current = _uiState.value.netEaseQrSession ?: return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(statusText = "正在检查网易云扫码状态…", error = null)
+            runCatching { multiPlatformRepository.pollNetEaseQr(current) }
+                .onSuccess { updated ->
+                    if (updated.status == QrLoginStatus.COMPLETED) {
+                        netEasePollJob?.cancel()
+                        _uiState.value = _uiState.value.copy(netEaseQrSession = null, statusText = "网易云音乐扫码登录成功")
+                        onSuccess()
+                    } else {
+                        _uiState.value = _uiState.value.copy(
+                            netEaseQrSession = updated,
+                            statusText = statusMessage(updated.status),
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(error = err.toFriendlyMessage())
+                }
+        }
+    }
+
+    fun cancelNetEaseQr() {
+        netEasePollJob?.cancel()
+        netEasePollJob = null
+        _uiState.value = _uiState.value.copy(netEaseQrSession = null)
+    }
+
+    fun sendNetEaseSmsCode(phone: String, ctcode: Int = 86) {
+        if (_uiState.value.netEasePhoneCooldownSec > 0 || _uiState.value.busy) return
+        val clean = phone.trim()
+        if (!clean.matches(Regex("[0-9]{5,20}"))) {
+            _uiState.value = _uiState.value.copy(error = "请输入正确的手机号", statusText = null)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, statusText = "正在发送网易云验证码…")
+            runCatching { multiPlatformRepository.sendNetEaseSmsCode(clean, ctcode) }
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(busy = false, statusText = "网易云短信验证码已发送，请查收", error = null)
+                    netEaseCooldownJob?.cancel()
+                    netEaseCooldownJob = viewModelScope.launch {
+                        for (sec in 60 downTo 0) {
+                            _uiState.value = _uiState.value.copy(netEasePhoneCooldownSec = sec)
+                            if (sec > 0) delay(1_000L)
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(busy = false, statusText = null, error = err.toFriendlyMessage())
+                }
+        }
+    }
+
+    fun loginNetEaseWithSms(phone: String, captcha: String, ctcode: Int = 86, onSuccess: () -> Unit) {
+        val cleanPhone = phone.trim()
+        val cleanCode = captcha.trim()
+        if (!cleanPhone.matches(Regex("[0-9]{5,20}"))) {
+            _uiState.value = _uiState.value.copy(error = "请输入正确的手机号")
+            return
+        }
+        if (!cleanCode.matches(Regex("[0-9]{4,8}"))) {
+            _uiState.value = _uiState.value.copy(error = "请输入 4–8 位短信验证码")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, statusText = "正在登录网易云音乐…")
+            runCatching { multiPlatformRepository.loginNetEaseWithSms(cleanPhone, cleanCode, ctcode) }
+                .onSuccess { p ->
+                    netEaseCooldownJob?.cancel()
+                    _uiState.value = AuthUiState(statusText = "已连接网易云账号「${p.name}」")
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(busy = false, statusText = null, error = err.toFriendlyMessage())
+                }
+        }
+    }
+
+    fun loginSubsonic(serverUrl: String, username: String, password: String, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(busy = true, error = null, statusText = "正在连接 Navidrome / OpenSubsonic 服务器…")
+            runCatching { multiPlatformRepository.loginSubsonic(serverUrl, username, password) }
+                .onSuccess { p ->
+                    _uiState.value = AuthUiState(statusText = "已连接私有云「${p.name}」")
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(busy = false, statusText = null, error = err.toFriendlyMessage())
+                }
+        }
+    }
+
+    fun signOutSubsonic() {
+        viewModelScope.launch {
+            runCatching { multiPlatformRepository.signOutSubsonic() }
+            _uiState.value = AuthUiState(statusText = "已断开私有云服务器")
+        }
+    }
 
     fun sendPhoneCode(phone: String, countryCode: Int = 86) {
         if (_uiState.value.phoneCooldownSec > 0 || _uiState.value.busy) return
@@ -1184,6 +1413,7 @@ class AuthViewModel @Inject constructor(
 
     override fun onCleared() {
         cancelActiveQr()
+        cancelNetEaseQr()
         super.onCleared()
     }
 }

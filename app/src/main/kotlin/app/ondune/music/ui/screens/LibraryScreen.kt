@@ -49,12 +49,23 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import app.ondune.music.ui.graphics.SourceBadge
+import app.ondune.music.ui.player.ListeningReportPosterDialog
+import app.ondune.music.ui.player.computeListeningStats
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -120,13 +131,46 @@ fun LibraryScreen(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val recents by viewModel.recentPlays.collectAsStateWithLifecycle()
+    val localSongs by viewModel.localAudioSongs.collectAsStateWithLifecycle()
+    val localScanning by viewModel.localScanning.collectAsStateWithLifecycle()
+    val subsonicState by viewModel.subsonicState.collectAsStateWithLifecycle()
     val palette = OnduneColors.current
     val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showAddChooser by remember { mutableStateOf(false) }
+    var showListeningReport by remember { mutableStateOf(false) }
     var pendingRemovePlaylist by remember { mutableStateOf<Playlist?>(null) }
     var activePlaylistTab by remember { mutableIntStateOf(0) } // 0 = 创建, 1 = 收藏
+
+    val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    val openLocalAudioCollection = {
+        onOpenCollection(
+            CollectionKind.LOCAL_AUDIO,
+            "local_audio",
+            "本地无损曲库",
+            "${localSongs.size} 首本机音频",
+            localSongs.firstOrNull()?.coverUrl,
+            false,
+            false,
+        )
+    }
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            viewModel.scanLocalAudio { count ->
+                onMessage(if (count > 0) "已扫描到 $count 首本地音频" else "未在本机发现音频文件")
+                openLocalAudioCollection()
+            }
+        } else {
+            onMessage("需要音频存储读取权限以扫描本机 FLAC / MP3 曲库")
+        }
+    }
 
     val signedIn = authState as? AuthState.SignedIn
     val neSignedIn = netEaseAuthState as? AuthState.SignedIn
@@ -386,6 +430,156 @@ fun LibraryScreen(
             }
         }
 
+        // Local Lossless Library + Navidrome/OpenSubsonic Private Cloud Bento Row
+        item("lib_local_and_cloud") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(20.dp),
+                    accentTint = Color(0xFF10B981),
+                    modifier = Modifier
+                        .weight(1f)
+                        .applePressable(pressedScale = 0.96f) {
+                            val hasPerm = ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) {
+                                if (localSongs.isEmpty()) {
+                                    viewModel.scanLocalAudio { count ->
+                                        onMessage(if (count > 0) "已扫描到 $count 首本地音频" else "未发现本地音频文件")
+                                        openLocalAudioCollection()
+                                    }
+                                } else {
+                                    openLocalAudioCollection()
+                                }
+                            } else {
+                                audioPermLauncher.launch(audioPermission)
+                            }
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(21.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("本地无损", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                            Text(
+                                text = when {
+                                    localScanning -> "扫描中…"
+                                    localSongs.isNotEmpty() -> "${localSongs.size} 首本机曲目"
+                                    else -> "扫描本机 FLAC / MP3"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                val subSignedIn = subsonicState as? AuthState.SignedIn
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(20.dp),
+                    accentTint = Color(0xFF8B5CF6),
+                    modifier = Modifier
+                        .weight(1f)
+                        .applePressable(pressedScale = 0.96f) {
+                            if (subSignedIn != null) {
+                                onOpenCollection(
+                                    CollectionKind.SUBSONIC_ALL,
+                                    "subsonic_all",
+                                    "私有云曲库",
+                                    subSignedIn.user.name,
+                                    null,
+                                    false,
+                                    false,
+                                )
+                            } else {
+                                onOpenAccount()
+                            }
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Storage, contentDescription = null, tint = Color(0xFF8B5CF6), modifier = Modifier.size(21.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("私有云", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                            Text(
+                                text = if (subSignedIn != null) "Navidrome 已连" else "连接 Navidrome",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Restrained "听歌印记" Listening Stats + 1-Tap 1080P Vinyl Monthly Poster Card
+        if (recents.isNotEmpty()) {
+            item("lib_listening_stats") {
+                val stats = remember(recents) { computeListeningStats(recents) }
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(22.dp),
+                    accentTint = Color(0xFFF36B24),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .applePressable(pressedScale = 0.97f) { showListeningReport = true },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x28F36B24)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.AutoGraph, contentDescription = null, tint = Color(0xFFF36B24), modifier = Modifier.size(20.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "听歌印记 · 累计 ${stats.totalMinutes} 分钟",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "最常陪伴 ${stats.favoriteArtist} · 轻点生成黑胶月报海报",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // "我的歌单" Bento Section with HorizontalPager swipeable Created ↔ Collected tabs!
         item("lib_playlists") {
             val plPagerState = rememberPagerState(initialPage = activePlaylistTab, pageCount = { 2 })
@@ -532,6 +726,15 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (showListeningReport) {
+        ListeningReportPosterDialog(
+            recents = recents,
+            userName = displayUser?.name ?: "音潋乐迷",
+            onDismiss = { showListeningReport = false },
+            onMessage = onMessage,
+        )
     }
 
     if (showAddChooser) {

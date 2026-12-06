@@ -291,7 +291,8 @@ fun SourceBadge(
         app.ondune.music.core.model.AudioSource.KUWO -> Color(0xFFF59E0B)
         app.ondune.music.core.model.AudioSource.XIMALAYA -> Color(0xFFF97316)
         app.ondune.music.core.model.AudioSource.PODCAST_RSS -> Color(0xFFA855F7)
-        app.ondune.music.core.model.AudioSource.LOCAL -> Color(0xFF6366F1)
+        app.ondune.music.core.model.AudioSource.SUBSONIC -> Color(0xFF8B5CF6)
+        app.ondune.music.core.model.AudioSource.LOCAL -> Color(0xFF10B981)
     }
     Box(
         modifier = modifier

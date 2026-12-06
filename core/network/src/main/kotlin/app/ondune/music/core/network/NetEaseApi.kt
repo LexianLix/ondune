@@ -67,11 +67,145 @@ data class NetEaseSession(
 data class NetEaseStreamGrant(
     val url: String,
     val headers: Map<String, String>,
+    val isTrial: Boolean = false,
+)
+
+enum class NetEaseQrStatus {
+    WAITING_SCAN,
+    WAITING_CONFIRM,
+    COMPLETED,
+    EXPIRED,
+}
+
+data class NetEaseQrPollResult(
+    val status: NetEaseQrStatus,
+    val nickname: String? = null,
+    val avatarUrl: String? = null,
+    val session: NetEaseSession? = null,
 )
 
 class NetEaseApi(private val http: OkHttpClient) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val random = SecureRandom()
+
+    suspend fun createQrKey(): String {
+        val payload = buildJsonObject { put("type", 1) }.toString()
+        val (root, _) = postWeapiWithCookies("https://music.163.com/weapi/login/qrcode/unikey", payload, null)
+        val unikey = root.str("unikey")
+        if (unikey.isBlank()) {
+            throw OnduneException(FailureKind.UNAVAILABLE, "获取网易云登录二维码失败，请稍后重试")
+        }
+        return unikey
+    }
+
+    fun qrLoginUrl(unikey: String): String = "https://music.163.com/login?codekey=$unikey"
+
+    suspend fun pollQrStatus(unikey: String): NetEaseQrPollResult {
+        val payload = buildJsonObject {
+            put("key", unikey)
+            put("type", 1)
+        }.toString()
+        val (root, setCookies) = postWeapiWithCookies(
+            "https://music.163.com/weapi/login/qrcode/client/login",
+            payload,
+            null,
+            allowNon200 = true,
+        )
+        return when (root.int("code", -1)) {
+            800 -> NetEaseQrPollResult(NetEaseQrStatus.EXPIRED)
+            801 -> NetEaseQrPollResult(NetEaseQrStatus.WAITING_SCAN)
+            802 -> NetEaseQrPollResult(
+                status = NetEaseQrStatus.WAITING_CONFIRM,
+                nickname = root.str("nickname").takeIf { it.isNotBlank() },
+                avatarUrl = root.str("avatarUrl").toHttps(),
+            )
+            803 -> {
+                val mergedCookie = mergeSetCookies(null, setCookies)
+                val session = verifyCookie(mergedCookie)
+                NetEaseQrPollResult(
+                    status = NetEaseQrStatus.COMPLETED,
+                    nickname = session.nickname,
+                    avatarUrl = session.avatarUrl,
+                    session = session,
+                )
+            }
+            else -> NetEaseQrPollResult(NetEaseQrStatus.WAITING_SCAN)
+        }
+    }
+
+    suspend fun sendSmsCaptcha(phone: String, ctcode: Int = 86) {
+        val clean = phone.trim()
+        require(clean.matches(Regex("[0-9]{5,20}"))) { "请输入有效的手机号" }
+        val payload = buildJsonObject {
+            put("cellphone", clean)
+            put("ctcode", ctcode.toString())
+        }.toString()
+        val (root, _) = postWeapiWithCookies(
+            "https://music.163.com/weapi/sms/captcha/sent",
+            payload,
+            null,
+            allowNon200 = true,
+        )
+        val code = root.int("code", -1)
+        if (code != 200) {
+            val msg = root.str("message").ifBlank { root.str("msg") }.ifBlank { "发送网易云验证码失败 ($code)" }
+            throw OnduneException(FailureKind.UNAVAILABLE, msg)
+        }
+    }
+
+    suspend fun loginWithSmsCaptcha(phone: String, captcha: String, ctcode: Int = 86): NetEaseSession {
+        val cleanPhone = phone.trim()
+        val cleanCaptcha = captcha.trim()
+        require(cleanPhone.matches(Regex("[0-9]{5,20}"))) { "请输入有效的手机号" }
+        require(cleanCaptcha.matches(Regex("[0-9]{4,8}"))) { "请输入 4–8 位短信验证码" }
+        val payload = buildJsonObject {
+            put("phone", cleanPhone)
+            put("countrycode", ctcode.toString())
+            put("captcha", cleanCaptcha)
+            put("rememberLogin", "true")
+        }.toString()
+        val (root, setCookies) = postWeapiWithCookies(
+            "https://music.163.com/weapi/w/login/cellphone",
+            payload,
+            null,
+            allowNon200 = true,
+        )
+        val code = root.int("code", -1)
+        if (code != 200) {
+            val msg = root.str("message").ifBlank { root.str("msg") }.ifBlank { "网易云短信登录失败 ($code)" }
+            throw OnduneException(FailureKind.SIGN_IN_REQUIRED, msg)
+        }
+        val cookieHeader = mergeSetCookies(null, setCookies)
+        if (extractMusicU(cookieHeader).isNullOrBlank()) {
+            throw OnduneException(FailureKind.SIGN_IN_REQUIRED, "登录响应未包含 MUSIC_U，建议使用网易云扫码登录")
+        }
+        val profile = root["profile"]?.asObjectOrNull()
+        val uid = profile?.long("userId") ?: root["account"]?.asObjectOrNull()?.long("id")
+        return if (uid != null && uid > 0L) {
+            NetEaseSession(
+                userId = uid,
+                nickname = profile?.str("nickname")?.takeIf { it.isNotBlank() } ?: "网易云用户",
+                avatarUrl = profile?.str("avatarUrl")?.toHttps(),
+                musicU = extractMusicU(cookieHeader)!!,
+                cookieHeader = cookieHeader,
+            )
+        } else {
+            verifyCookie(cookieHeader)
+        }
+    }
+
+    suspend fun refreshLogin(cookie: String): String? = runCatching {
+        val (root, setCookies) = postWeapiWithCookies(
+            "https://music.163.com/weapi/login/token/refresh",
+            "{}",
+            cookie,
+            allowNon200 = true,
+        )
+        if (root.int("code", -1) == 200 && setCookies.isNotEmpty()) {
+            val merged = mergeSetCookies(cookie, setCookies)
+            merged.takeIf { !extractMusicU(it).isNullOrBlank() }
+        } else null
+    }.getOrNull()
 
     suspend fun verifyCookie(rawCookie: String): NetEaseSession {
         val cookieHeader = normalizeCookieHeader(rawCookie)
@@ -278,12 +412,13 @@ class NetEaseApi(private val http: OkHttpClient) {
             val item = root["data"]?.asArrayOrNull()?.firstOrNull()?.asObjectOrNull() ?: continue
             val url = item.str("url").toHttps()
             if (!url.isNullOrBlank()) {
+                val isTrial = item["freeTrialInfo"]?.asObjectOrNull() != null
                 val headers = buildMap {
                     put("Referer", "https://music.163.com/")
                     put("User-Agent", WEB_UA)
                     if (!cookie.isNullOrBlank()) put("Cookie", cookie)
                 }
-                return NetEaseStreamGrant(url = url, headers = headers)
+                return NetEaseStreamGrant(url = url, headers = headers, isTrial = isTrial)
             }
         }
         val hint = if (cookie.isNullOrBlank()) "该网易云曲目需要登录网易云账号或受版权限制" else "当前网易云账号暂无该曲目的播放权限"
@@ -390,6 +525,14 @@ class NetEaseApi(private val http: OkHttpClient) {
     }
 
     private suspend fun postWeapi(url: String, jsonPayload: String, cookie: String?): JsonObject =
+        postWeapiWithCookies(url, jsonPayload, cookie, allowNon200 = false).first
+
+    private suspend fun postWeapiWithCookies(
+        url: String,
+        jsonPayload: String,
+        cookie: String?,
+        allowNon200: Boolean = false,
+    ): Pair<JsonObject, List<String>> =
         withContext(Dispatchers.IO) {
             val (params, encSecKey) = encryptWeapi(jsonPayload, randomSecretKey())
             val form = FormBody.Builder()
@@ -404,12 +547,12 @@ class NetEaseApi(private val http: OkHttpClient) {
                 .header("Cookie", buildCookieHeader(cookie))
                 .post(form)
                 .build()
-            val raw = try {
+            val (raw, setCookies) = try {
                 http.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         throw OnduneException(FailureKind.NETWORK, "网易云接口返回 HTTP ${resp.code}")
                     }
-                    resp.body?.string().orEmpty()
+                    resp.body?.string().orEmpty() to resp.headers("Set-Cookie")
                 }
             } catch (e: IOException) {
                 throw OnduneException(FailureKind.NETWORK, e.message ?: "无法连接网易云音乐服务")
@@ -417,12 +560,36 @@ class NetEaseApi(private val http: OkHttpClient) {
             val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrElse {
                 throw OnduneException(FailureKind.INVALID_RESPONSE, "网易云返回了无法解析的数据")
             }
-            val code = obj.int("code", 200)
-            if (code == 301) {
-                throw OnduneException(FailureKind.SESSION_EXPIRED, "网易云登录已失效，请重新登录")
+            if (!allowNon200) {
+                val code = obj.int("code", 200)
+                if (code == 301) {
+                    throw OnduneException(FailureKind.SESSION_EXPIRED, "网易云登录已失效，请重新登录")
+                }
             }
-            obj
+            obj to setCookies
         }
+
+    private fun mergeSetCookies(existing: String?, setCookies: List<String>): String {
+        val map = linkedMapOf<String, String>()
+        existing?.split(';')?.forEach { part ->
+            val idx = part.indexOf('=')
+            if (idx > 0) {
+                val k = part.substring(0, idx).trim()
+                val v = part.substring(idx + 1).trim()
+                if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
+            }
+        }
+        setCookies.forEach { header ->
+            val first = header.substringBefore(';')
+            val idx = first.indexOf('=')
+            if (idx > 0) {
+                val k = first.substring(0, idx).trim()
+                val v = first.substring(idx + 1).trim()
+                if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
+            }
+        }
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
 
     private fun buildCookieHeader(cookie: String?): String {
         val base = "os=pc; appver=2.10.13"

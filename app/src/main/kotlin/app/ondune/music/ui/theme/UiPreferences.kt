@@ -18,6 +18,12 @@ enum class MotionQuality(val label: String, val subtitle: String) {
     BALANCED("轻盈省电", "保留透明液态玻璃与核心动效，降低背景帧率"),
 }
 
+enum class AudioReactiveMode(val label: String, val multiplier: Float) {
+    OFF("关闭", 0f),
+    SUBTLE("柔和", 0.55f),
+    VIVID("律动", 1.0f),
+}
+
 enum class DesktopLyricsStyle(val label: String, val subtitle: String) {
     LIQUID_GLASS("液态玻璃", "半透晶感胶囊衬底，任意壁纸清晰易读"),
     MINIMAL("极简悬浮", "无框柔光描边悬浮字，轻盈无遮挡"),
@@ -47,6 +53,7 @@ enum class AppIconStyle(
 data class UiPreferencesState(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val motionQuality: MotionQuality = MotionQuality.RICH,
+    val audioReactiveMode: AudioReactiveMode = AudioReactiveMode.SUBTLE,
     val lyricAlign: LyricAlignMode = LyricAlignMode.START,
     val lyricFontScale: LyricFontScale = LyricFontScale.NORMAL,
     val iconStyle: AppIconStyle = AppIconStyle.AURORA,
@@ -74,6 +81,8 @@ class UiPreferencesStore(private val context: Context) {
             ?: AppThemeMode.SYSTEM
         val motion = prefs.getString("motion", null)?.let { runCatching { MotionQuality.valueOf(it) }.getOrNull() }
             ?: MotionQuality.RICH
+        val reactive = prefs.getString("audio_reactive", null)?.let { runCatching { AudioReactiveMode.valueOf(it) }.getOrNull() }
+            ?: AudioReactiveMode.SUBTLE
         val lyricAlign = prefs.getString("lyric_align", null)?.let { runCatching { LyricAlignMode.valueOf(it) }.getOrNull() }
             ?: LyricAlignMode.START
         val lyricFont = prefs.getString("lyric_font", null)?.let { runCatching { LyricFontScale.valueOf(it) }.getOrNull() }
@@ -92,6 +101,7 @@ class UiPreferencesStore(private val context: Context) {
         return UiPreferencesState(
             themeMode = theme,
             motionQuality = motion,
+            audioReactiveMode = reactive,
             lyricAlign = lyricAlign,
             lyricFontScale = lyricFont,
             iconStyle = icon,
@@ -116,6 +126,11 @@ class UiPreferencesStore(private val context: Context) {
     fun setMotionQuality(quality: MotionQuality) {
         prefs.edit().putString("motion", quality.name).apply()
         _state.value = _state.value.copy(motionQuality = quality)
+    }
+
+    fun setAudioReactiveMode(mode: AudioReactiveMode) {
+        prefs.edit().putString("audio_reactive", mode.name).apply()
+        _state.value = _state.value.copy(audioReactiveMode = mode)
     }
 
     fun setLyricAlign(align: LyricAlignMode) {

@@ -146,6 +146,8 @@ fun FullPlayerOverlay(
     visible: Boolean,
     playback: PlaybackState,
     positionMsFlow: StateFlow<Long>,
+    audioEnergyFlow: StateFlow<Float>,
+    audioReactiveMultiplier: Float = 0.55f,
     isLiked: Boolean,
     atmosphere: ArtworkAtmosphere,
     miniCoverBounds: Rect?,
@@ -233,6 +235,8 @@ fun FullPlayerOverlay(
 
         val dragScale = (1f - (dragOffsetY.value / 2400f).coerceIn(0f, 0.11f))
         val cornerDp = ((dragOffsetY.value / 14f).coerceIn(0f, 34f)).dp
+        val rawEnergy by audioEnergyFlow.collectAsStateWithLifecycle()
+        val reactiveEnergy = if (playback.isPlaying) (rawEnergy * audioReactiveMultiplier).coerceIn(0f, 1.2f) else 0f
 
         Box(
             modifier = Modifier
@@ -255,6 +259,7 @@ fun FullPlayerOverlay(
                     atmosphere = atmosphere,
                     isPlaying = playback.isPlaying,
                     motionQuality = motionQuality,
+                    audioEnergy = reactiveEnergy,
                     modifier = Modifier.fillMaxSize(),
                 )
                 Box(
@@ -376,6 +381,7 @@ fun FullPlayerOverlay(
                                     showRomanization = showRomanization,
                                     lyricFontScale = lyricFontScale,
                                     richMotion = motionQuality == MotionQuality.RICH,
+                                    audioEnergy = reactiveEnergy,
                                     onTogglePlayPause = onTogglePlayPause,
                                     onSkipNext = onSkipNext,
                                     onSkipPrevious = onSkipPrevious,
@@ -407,6 +413,7 @@ fun FullPlayerOverlay(
                                     lyricsState = lyricsState,
                                     lyricOffsetMs = lyricOffsetMs,
                                     richMotion = motionQuality == MotionQuality.RICH,
+                                    audioEnergy = reactiveEnergy,
                                     onTogglePlayPause = onTogglePlayPause,
                                     onSkipNext = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -570,6 +577,7 @@ private fun PortraitVinylStage(
     lyricsState: LyricsUiState,
     lyricOffsetMs: Long,
     richMotion: Boolean,
+    audioEnergy: Float = 0f,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -603,6 +611,7 @@ private fun PortraitVinylStage(
                 atmosphere = atmosphere,
                 isPlaying = playback.isPlaying,
                 richMotion = richMotion,
+                audioEnergy = audioEnergy,
                 onTogglePlayPause = onTogglePlayPause,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -629,14 +638,36 @@ private fun PortraitVinylStage(
                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                 )
                 Spacer(Modifier.height(3.dp))
-                Text(
-                    text = song.artistLine,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                    color = Color.White.copy(alpha = 0.64f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.applePressable(pressedScale = 0.97f, onClick = onNavigateArtist),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = song.artistLine,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = Color.White.copy(alpha = 0.64f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .applePressable(pressedScale = 0.97f, onClick = onNavigateArtist),
+                    )
+                    playback.activeFallbackSource?.let { fb ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = "智能换源 · ${fb.badge}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFF93E6C4),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
             Spacer(Modifier.width(12.dp))
             AnimatedLikeHeartButton(
@@ -690,6 +721,7 @@ private fun LandscapeVinylStudioStage(
     showRomanization: Boolean,
     lyricFontScale: LyricFontScale,
     richMotion: Boolean,
+    audioEnergy: Float = 0f,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -728,6 +760,7 @@ private fun LandscapeVinylStudioStage(
                 atmosphere = atmosphere,
                 isPlaying = playback.isPlaying,
                 richMotion = richMotion,
+                audioEnergy = audioEnergy,
                 onTogglePlayPause = onTogglePlayPause,
                 modifier = Modifier.fillMaxWidth(0.95f),
             )

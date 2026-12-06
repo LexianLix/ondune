@@ -1,7 +1,19 @@
 package app.ondune.music.ui.player
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import app.ondune.music.core.player.OnduneDspAudioProcessor
+import app.ondune.music.ui.theme.AudioReactiveMode
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -407,10 +419,16 @@ fun AudioFxSheet(
     playback: PlaybackState,
     presets: List<EqualizerPreset>,
     dspTelemetry: DspTelemetry,
+    customEqGains: List<Float> = List(10) { 0f },
+    audioReactiveMode: AudioReactiveMode = AudioReactiveMode.SUBTLE,
     onSelectSpeed: (Float) -> Unit,
     onSelectSleepTimer: (Long?) -> Unit,
     onSelectEqualizer: (Int?) -> Unit,
+    onUpdateCustomEqGains: (List<Float>) -> Unit = {},
     onToggleLoudnessLeveling: (Boolean) -> Unit,
+    onSelectCrossfadeSeconds: (Int) -> Unit = {},
+    onToggleHeadphoneAutoResume: (Boolean) -> Unit = {},
+    onSelectAudioReactiveMode: (AudioReactiveMode) -> Unit = {},
     onToggleSkipSilence: (Boolean) -> Unit = {},
     onToggleSleepEndOfTrack: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
@@ -418,9 +436,17 @@ fun AudioFxSheet(
     val palette = OnduneColors.current
     val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
     val timerOptions = listOf(null to "关闭", 15L to "15 分钟", 30L to "30 分钟", 45L to "45 分钟", 60L to "60 分钟")
+    val crossfadeOptions = listOf(0 to "关闭", 2 to "2s", 4 to "4s", 6 to "6s", 8 to "8s")
+    var showCustomEq by remember(playback.equalizerPreset) {
+        mutableStateOf(playback.equalizerPreset == OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID)
+    }
+    var localGains by remember(customEqGains) {
+        mutableStateOf(if (customEqGains.size == 10) customEqGains else List(10) { 0f })
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = palette.surface,
         contentColor = palette.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -428,9 +454,11 @@ fun AudioFxSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 640.dp)
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -493,6 +521,39 @@ fun AudioFxSheet(
                 )
             }
 
+            // Headphone Disconnect Anti-Leak Guard + Auto-Resume
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.surfaceElevated)
+                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "耳机重连自动续播",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        text = "拔出耳机默认零延迟防漏音暂停；开启后重连自动柔滑渐入续播",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (playback.headphoneAutoResume) palette.accent else palette.textSecondary,
+                    )
+                }
+                Switch(
+                    checked = playback.headphoneAutoResume,
+                    onCheckedChange = onToggleHeadphoneAutoResume,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = palette.accent,
+                    ),
+                )
+            }
+
             // Skip Silence (Long-Form Podcast / Audiobook Optimization)
             Row(
                 modifier = Modifier
@@ -526,21 +587,181 @@ fun AudioFxSheet(
                 )
             }
 
-            // 32-bit Native DSP Equalizer Presets
+            // True Smooth Crossfade (0..8s)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("原生 DSP 均衡器预设", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                Text("切歌淡入淡出 (Crossfade)", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    crossfadeOptions.forEach { (sec, label) ->
+                        SheetOptionChip(
+                            label = label,
+                            active = playback.crossfadeSeconds == sec,
+                            onClick = { onSelectCrossfadeSeconds(sec) },
+                        )
+                    }
+                }
+            }
+
+            // Audio-Reactive AGSL Vinyl & Aurora intensity
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("流体黑胶与极光音频律动", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AudioReactiveMode.entries.forEach { mode ->
+                        SheetOptionChip(
+                            label = mode.label,
+                            active = audioReactiveMode == mode,
+                            onClick = { onSelectAudioReactiveMode(mode) },
+                        )
+                    }
+                }
+            }
+
+            // 32-bit Native DSP Equalizer Presets + 10-Band Custom Parametric EQ
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("原生 DSP 均衡器", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SheetOptionChip(
                         label = "原声直通",
-                        active = playback.equalizerPreset == null,
-                        onClick = { onSelectEqualizer(null) },
+                        active = playback.equalizerPreset == null && !showCustomEq,
+                        onClick = {
+                            showCustomEq = false
+                            onSelectEqualizer(null)
+                        },
                     )
                     presets.forEach { preset ->
                         SheetOptionChip(
                             label = preset.name,
-                            active = playback.equalizerPreset == preset.id,
-                            onClick = { onSelectEqualizer(preset.id) },
+                            active = playback.equalizerPreset == preset.id && !showCustomEq,
+                            onClick = {
+                                showCustomEq = false
+                                onSelectEqualizer(preset.id)
+                            },
                         )
+                    }
+                    SheetOptionChip(
+                        label = "自定义 10 段",
+                        active = showCustomEq || playback.equalizerPreset == OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID,
+                        onClick = {
+                            showCustomEq = true
+                            onUpdateCustomEqGains(localGains)
+                        },
+                    )
+                }
+
+                if (showCustomEq) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(palette.surfaceElevated)
+                            .border(0.6.dp, palette.glassBorder, RoundedCornerShape(18.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        // Headphone Quick Curves
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                "AirPods 通透" to listOf(2.5f, 2.0f, 1.0f, 0f, -0.5f, 0.5f, 1.5f, 2.5f, 2.0f, 1.5f),
+                                "Sony 浑厚" to listOf(4.0f, 3.5f, 2.0f, 0.5f, -0.5f, 0f, 1.0f, 1.5f, 1.0f, 0.5f),
+                                "哈曼参考" to listOf(3.0f, 2.0f, 0.5f, -0.5f, 0f, 0.5f, 1.5f, 2.0f, 1.0f, 0f),
+                                "全部归零" to List(10) { 0f },
+                            ).forEach { (name, curve) ->
+                                SheetOptionChip(
+                                    label = name,
+                                    active = false,
+                                    onClick = {
+                                        localGains = curve
+                                        onUpdateCustomEqGains(curve)
+                                    },
+                                )
+                            }
+                        }
+
+                        // Real-time Smooth Parametric Frequency Response Curve Preview
+                        val accentColor = palette.accent
+                        val dividerColor = palette.divider
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(86.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.surface),
+                        ) {
+                            val w = size.width
+                            val h = size.height
+                            val midY = h * 0.5f
+                            drawLine(dividerColor, Offset(0f, midY), Offset(w, midY), strokeWidth = 1f)
+                            val pts = localGains.mapIndexed { i, db ->
+                                val x = (i.toFloat() / 9f) * (w - 28f) + 14f
+                                val y = midY - (db.coerceIn(-12f, 12f) / 12f) * (h * 0.40f)
+                                Offset(x, y)
+                            }
+                            val strokePath = Path().apply {
+                                moveTo(pts.first().x, pts.first().y)
+                                for (i in 0 until pts.lastIndex) {
+                                    val midX = (pts[i].x + pts[i + 1].x) * 0.5f
+                                    cubicTo(midX, pts[i].y, midX, pts[i + 1].y, pts[i + 1].x, pts[i + 1].y)
+                                }
+                            }
+                            val fillPath = Path().apply {
+                                addPath(strokePath)
+                                lineTo(pts.last().x, h)
+                                lineTo(pts.first().x, h)
+                                close()
+                            }
+                            drawPath(
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    listOf(accentColor.copy(alpha = 0.28f), accentColor.copy(alpha = 0.02f)),
+                                ),
+                            )
+                            drawPath(
+                                path = strokePath,
+                                color = accentColor,
+                                style = Stroke(width = 3.5f, cap = StrokeCap.Round),
+                            )
+                            pts.forEach { pt ->
+                                drawCircle(accentColor, radius = 4.5f, center = pt)
+                            }
+                        }
+
+                        // Compact 10-Band Frequency Sliders
+                        OnduneDspAudioProcessor.CUSTOM_BAND_LABELS.forEachIndexed { idx, freqLabel ->
+                            val db = localGains.getOrElse(idx) { 0f }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "${freqLabel}Hz",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.textSecondary,
+                                    modifier = Modifier.width(42.dp),
+                                )
+                                Slider(
+                                    value = db,
+                                    onValueChange = { v ->
+                                        val next = localGains.toMutableList().also { it[idx] = v }
+                                        localGains = next
+                                    },
+                                    onValueChangeFinished = {
+                                        onUpdateCustomEqGains(localGains)
+                                    },
+                                    valueRange = -12f..12f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = palette.accent,
+                                        activeTrackColor = palette.accent,
+                                    ),
+                                    modifier = Modifier.weight(1f).height(30.dp),
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%+.0f", db),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = if (kotlin.math.abs(db) > 0.4f) palette.accent else palette.textTertiary,
+                                    modifier = Modifier.width(30.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

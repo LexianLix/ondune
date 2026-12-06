@@ -15,7 +15,8 @@ enum class AudioSource(val id: String, val label: String, val badge: String) {
     KUWO("kuwo", "酷我音乐", "酷我"),
     XIMALAYA("ximalaya", "喜马拉雅", "喜马拉雅"),
     PODCAST_RSS("rss", "播客 RSS", "播客"),
-    LOCAL("local", "本地音频", "本地"),
+    SUBSONIC("subsonic", "私有云", "私有云"),
+    LOCAL("local", "本地无损", "本地"),
 }
 
 @Serializable

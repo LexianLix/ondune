@@ -43,6 +43,8 @@ class MusicSession internal constructor(
     fun needsProfileHydration(): Boolean =
         nickName.isNullOrBlank() || isPlaceholderName(nickName) || avatarUrl.isNullOrBlank() || encryptedId.isNullOrBlank()
 
+    fun canRefresh(): Boolean = !refreshKey.isNullOrBlank()
+
     fun profile() = UserProfile(
         id = id,
         name = nickName?.takeIf { it.isNotBlank() && !isPlaceholderName(it) } ?: when (loginType) {

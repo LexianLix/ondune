@@ -194,6 +194,8 @@ fun SearchScreen(
                     AudioSource.NETEASE to "网易云",
                     AudioSource.KUGOU to "酷狗",
                     AudioSource.KUWO to "酷我",
+                    AudioSource.SUBSONIC to "私有云",
+                    AudioSource.LOCAL to "本地",
                 )
                 items(sources) { (src, label) ->
                     val active = state.activeSource == src

@@ -78,6 +78,7 @@ import kotlin.math.sin
 private const val LIQUID_VINYL_METABALL_AGSL = """
 uniform float2 uSize;
 uniform float uAngle;
+uniform float uEnergy;
 uniform float4 uInkColor;
 uniform float4 uSplatterColor;
 
@@ -100,20 +101,21 @@ half4 main(float2 fragCoord) {
     float ca = cos(-uAngle);
     float sa = sin(-uAngle);
     float2 rp = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+    float pulse = 1.0 + uEnergy * 0.14;
 
     // Smooth split-vinyl center seam with subtle organic curve (like hand-poured split vinyl!)
-    float splitCurve = rp.x + 0.035 * sin(rp.y * 5.2 + 0.6);
+    float splitCurve = rp.x + (0.035 + uEnergy * 0.016) * sin(rp.y * 5.2 + 0.6);
     float rightHalf = smoothstep(-0.014, 0.014, splitCurve);
 
     // Sculpted metaball liquid-filled pools matching Image 2's smooth glossy organic voids & islands:
     // Clear "air bubble" cutouts carved out of both halves so the studio surface shines through!
     float leftFluid =
-        metaball(rp, float2(-0.62, -0.62), 0.34) +
-        metaball(rp, float2(-0.22, -0.78), 0.28) +
-        metaball(rp, float2(-0.78,  0.18), 0.30) +
-        metaball(rp, float2(-0.46,  0.64), 0.33) +
-        metaball(rp, float2(-0.18,  0.84), 0.25) +
-        metaball(rp, float2(-0.34, -0.34), 0.21);
+        metaball(rp, float2(-0.62, -0.62), 0.34 * pulse) +
+        metaball(rp, float2(-0.22, -0.78), 0.28 * pulse) +
+        metaball(rp, float2(-0.78,  0.18), 0.30 * pulse) +
+        metaball(rp, float2(-0.46,  0.64), 0.33 * pulse) +
+        metaball(rp, float2(-0.18,  0.84), 0.25 * pulse) +
+        metaball(rp, float2(-0.34, -0.34), 0.21 * pulse);
 
     // Carve clean transparent acrylic pockets on left side (just like Image 2!)
     float leftVoid =
@@ -124,12 +126,12 @@ half4 main(float2 fragCoord) {
 
     // Right half: bold smooth tangerine/accent liquid waves pooling around clear acrylic windows
     float rightFluid =
-        metaball(rp, float2( 0.26, -0.78), 0.33) +
-        metaball(rp, float2( 0.68, -0.46), 0.34) +
-        metaball(rp, float2( 0.84,  0.12), 0.30) +
-        metaball(rp, float2( 0.64,  0.60), 0.35) +
-        metaball(rp, float2( 0.22,  0.80), 0.28) +
-        metaball(rp, float2( 0.36,  0.14), 0.19);
+        metaball(rp, float2( 0.26, -0.78), 0.33 * pulse) +
+        metaball(rp, float2( 0.68, -0.46), 0.34 * pulse) +
+        metaball(rp, float2( 0.84,  0.12), 0.30 * pulse) +
+        metaball(rp, float2( 0.64,  0.60), 0.35 * pulse) +
+        metaball(rp, float2( 0.22,  0.80), 0.28 * pulse) +
+        metaball(rp, float2( 0.36,  0.14), 0.19 * pulse);
 
     float rightVoid =
         metaball(rp, float2( 0.56, -0.02), 0.25) +
@@ -151,8 +153,8 @@ half4 main(float2 fragCoord) {
     col = mix(col, inkLit, inkMask * 0.96);
     alpha = mix(alpha, 0.96, inkMask);
 
-    // Layer vivid collector splatter liquid with rich translucent edge depth
-    float3 accentLit = uSplatterColor.rgb * (0.94 + 0.14 * (1.0 - r * 0.3));
+    // Layer vivid collector splatter liquid with rich translucent edge depth + gentle beat glow
+    float3 accentLit = uSplatterColor.rgb * (0.94 + 0.14 * (1.0 - r * 0.3) + uEnergy * 0.16);
     col = mix(col, accentLit, accentMask * 0.96);
     alpha = mix(alpha, 0.96, accentMask);
 
@@ -170,14 +172,14 @@ half4 main(float2 fragCoord) {
     float specBroad = pow(max(0.0, cos(viewAng * 2.0 + 1.15)), 5.0) * grooveZone;
     // Razor-bright clear-acrylic highlight stripe (seen at 9-10 o'clock in Image 2!)
     float specSharp = pow(max(0.0, cos(viewAng * 2.0 - 0.52)), 18.0) * grooveZone;
-    float specTotal = specBroad * 0.36 + specSharp * (0.52 + 0.48 * clearZone);
+    float specTotal = specBroad * (0.36 + uEnergy * 0.12) + specSharp * (0.52 + 0.48 * clearZone);
     col += float3(0.98, 0.99, 1.0) * specTotal;
     alpha = clamp(alpha + specTotal * 0.32, 0.0, 0.99);
 
     // Crisp outer beveled clear-acrylic lip
     float rimHighlight = smoothstep(0.968, 0.992, r);
     float rimGroove = smoothstep(0.945, 0.968, r) * (1.0 - rimHighlight);
-    col += float3(0.94, 0.97, 1.0) * rimHighlight * 0.55;
+    col += float3(0.94, 0.97, 1.0) * rimHighlight * (0.55 + uEnergy * 0.22);
     col -= float3(0.12) * rimGroove;
     alpha = clamp(alpha + rimHighlight * 0.40, 0.0, 1.0);
 
@@ -222,6 +224,7 @@ fun LiquidVinylTurntableStage(
     richMotion: Boolean,
     onTogglePlayPause: () -> Unit,
     modifier: Modifier = Modifier,
+    audioEnergy: Float = 0f,
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -331,6 +334,7 @@ fun LiquidVinylTurntableStage(
                 if (vinylShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && richMotion) {
                     vinylShader.setFloatUniform("uSize", size.width, size.height)
                     vinylShader.setFloatUniform("uAngle", (vinylAngleDeg * PI / 180.0).toFloat())
+                    vinylShader.setFloatUniform("uEnergy", audioEnergy.coerceIn(0f, 1.2f))
                     vinylShader.setFloatUniform("uInkColor", inkColor.red, inkColor.green, inkColor.blue, 1f)
                     vinylShader.setFloatUniform("uSplatterColor", splatterColor.red, splatterColor.green, splatterColor.blue, 1f)
                     drawRect(brush = ShaderBrush(vinylShader))

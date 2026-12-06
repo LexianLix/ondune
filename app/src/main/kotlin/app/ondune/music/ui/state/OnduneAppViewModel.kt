@@ -26,6 +26,7 @@ import app.ondune.music.core.player.PlayerController
 import app.ondune.music.overlay.DesktopLyricsOverlayManager
 import app.ondune.music.ui.theme.AppIconStyle
 import app.ondune.music.ui.theme.AppThemeMode
+import app.ondune.music.ui.theme.AudioReactiveMode
 import app.ondune.music.ui.theme.DesktopLyricsStyle
 import app.ondune.music.ui.theme.LyricAlignMode
 import app.ondune.music.ui.theme.LyricFontScale
@@ -94,6 +95,8 @@ class OnduneAppViewModel @Inject constructor(
     val playbackState: StateFlow<PlaybackState> = player.state
     val positionMs: StateFlow<Long> = player.positionMs
     val dspTelemetry: StateFlow<DspTelemetry> = player.dspTelemetry
+    val audioEnergy: StateFlow<Float> = player.audioEnergy
+    val customEqGains: StateFlow<List<Float>> = player.customEqGains
     val updateState: StateFlow<UpdateUiState> = updateManager.state
     val authState: StateFlow<AuthState> = authRepository.state
     val netEaseAuthState: StateFlow<AuthState> = multiPlatformRepository.netEaseState
@@ -368,6 +371,28 @@ class OnduneAppViewModel @Inject constructor(
 
     fun setEqualizerPreset(id: Int?) {
         viewModelScope.launch { runCatching { player.setEqualizerPreset(id) } }
+    }
+
+    fun setCustomEqualizerGains(gainsDb: List<Float>) {
+        viewModelScope.launch { runCatching { player.setCustomEqualizerGains(gainsDb) } }
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        viewModelScope.launch {
+            runCatching { player.setCrossfadeSeconds(seconds) }
+                .onSuccess { emitMessage(if (seconds == 0) "已关闭切歌淡入淡出" else "已开启 ${seconds} 秒平滑切歌") }
+        }
+    }
+
+    fun setHeadphoneAutoResume(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { player.setHeadphoneAutoResume(enabled) }
+                .onSuccess { emitMessage(if (enabled) "已开启耳机重连自动续播" else "已关闭耳机重连自动续播") }
+        }
+    }
+
+    fun setAudioReactiveMode(mode: AudioReactiveMode) {
+        uiPreferencesStore.setAudioReactiveMode(mode)
     }
 
     fun setLoudnessLeveling(enabled: Boolean) {

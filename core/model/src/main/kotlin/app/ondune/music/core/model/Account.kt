@@ -33,6 +33,19 @@ data class QrLoginSession(
     override fun toString() = "QrLoginSession(provider=$provider, status=$status, expiresAtMs=$expiresAtMs)"
 }
 
+data class NetEaseQrSession(
+    val unikey: String,
+    val qrUrl: String,
+    val status: QrLoginStatus = QrLoginStatus.WAITING_FOR_SCAN,
+    val scannedNickname: String? = null,
+)
+
+data class SubsonicServerInfo(
+    val serverUrl: String,
+    val username: String,
+    val displayName: String = "Navidrome 私有云",
+)
+
 enum class MockDataMode { AUTO, ENABLED, DISABLED }
 
 data class UserSettings(

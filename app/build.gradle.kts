@@ -7,8 +7,8 @@ plugins {
 }
 
 val releaseKeystore = providers.environmentVariable("ONDUNE_KEYSTORE_FILE").orNull
-val releaseVersionName = providers.environmentVariable("ONDUNE_VERSION_NAME").orElse("0.8.1-alpha.1")
-val releaseVersionCode = providers.environmentVariable("ONDUNE_VERSION_CODE").orElse("12")
+val releaseVersionName = providers.environmentVariable("ONDUNE_VERSION_NAME").orElse("0.9.0-beta.1")
+val releaseVersionCode = providers.environmentVariable("ONDUNE_VERSION_CODE").orElse("13")
 
 android {
     namespace = "app.ondune.music"
@@ -20,6 +20,9 @@ android {
         versionCode = releaseVersionCode.get().toInt()
         versionName = releaseVersionName.get()
         testInstrumentationRunner = "app.ondune.music.OnduneTestRunner"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -72,6 +75,7 @@ dependencies {
     implementation(libs.haze.core)
     implementation(libs.haze.materials)
     implementation(libs.palette)
+    implementation(libs.zxing.core)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.hilt.testing)

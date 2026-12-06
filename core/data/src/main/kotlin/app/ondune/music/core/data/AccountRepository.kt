@@ -29,13 +29,34 @@ internal class AccountRepository @Inject constructor(
         try {
             credentials = vault.load()
             val loaded = credentials
-            mutableState.value = loaded?.let {
-                if (it.expiresAtMs?.let { expiry -> expiry <= System.currentTimeMillis() } == true)
-                    AuthState.Expired else AuthState.SignedIn(it.profile())
-            } ?: AuthState.SignedOut
+            if (loaded == null) {
+                mutableState.value = AuthState.SignedOut
+                return@launch
+            }
+            // Optimistically restore SignedIn immediately so cold start never drops the user offline
+            mutableState.value = AuthState.SignedIn(loaded.profile())
+
+            // Proactively renew in background if near or past expiry (when refreshKey is available)
+            val now = System.currentTimeMillis()
+            val expiry = loaded.expiresAtMs
+            val needsProactiveRenew = loaded.canRefresh() &&
+                expiry != null &&
+                expiry <= now + PROACTIVE_RENEW_WINDOW_MS
+            if (needsProactiveRenew) {
+                scope.launch {
+                    runCatching {
+                        mutex.withLock {
+                            val current = credentials ?: return@withLock
+                            if (current.id == loaded.id) {
+                                renewSilently(current)
+                            }
+                        }
+                    }
+                }
+            }
 
             // Auto-hydrate missing real nickname, avatar, or euin for already-signed-in sessions
-            if (loaded != null && mutableState.value is AuthState.SignedIn && loaded.needsProfileHydration()) {
+            if (loaded.needsProfileHydration()) {
                 scope.launch {
                     runCatching { login.resolveProfileWithEuin(loaded) }.onSuccess { (profile, euin) ->
                         val enriched = loaded.withProfile(profile, euin)
@@ -50,7 +71,8 @@ internal class AccountRepository @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            mutableState.value = AuthState.Expired
+            // Never nuke login state on a transient startup storage error; default to SignedOut only if nothing loaded
+            mutableState.value = credentials?.let { AuthState.SignedIn(it.profile()) } ?: AuthState.SignedOut
         }
     }
 
@@ -146,8 +168,15 @@ internal class AccountRepository @Inject constructor(
     suspend fun <T> authorized(readOnly: Boolean = true, block: suspend (MusicSession) -> T): T {
         val current = locked {
             val stored = credentials ?: fail(FailureKind.SIGN_IN_REQUIRED, "请先登录 QQ 音乐")
-            if (stored.expiresAtMs?.let { it <= System.currentTimeMillis() + 60_000 } == true ||
-                state.value == AuthState.Expired) renew(stored) else stored
+            val shouldProactiveRenew = stored.canRefresh() &&
+                (stored.expiresAtMs?.let { it <= System.currentTimeMillis() + 5 * 60_000L } == true ||
+                    state.value == AuthState.Expired)
+            if (shouldProactiveRenew) {
+                // Attempt silent refresh; if offline or transient error, still try the existing key before failing
+                runCatching { renew(stored) }.getOrDefault(stored)
+            } else {
+                stored
+            }
         }
         try {
             return block(current)
@@ -157,20 +186,41 @@ internal class AccountRepository @Inject constructor(
                 val latest = credentials ?: fail(FailureKind.SIGN_IN_REQUIRED, "请重新登录")
                 if (latest.id != current.id) fail(FailureKind.SIGN_IN_REQUIRED, "账号已变更")
                 if (!readOnly) {
-                    if (latest === current) mutableState.value = AuthState.Expired
-                    throw e
+                    if (latest === current && !latest.canRefresh()) {
+                        // Do not permanently kick cookie sessions on a single write failure
+                        throw e
+                    }
                 }
-                if (latest === current) renew(current) else latest
+                if (latest === current) {
+                    if (current.canRefresh()) renew(current) else {
+                        // Cookie-imported session without refreshKey: only mark expired if confirmed rejected
+                        mutableState.value = AuthState.Expired
+                        throw e
+                    }
+                } else latest
             }
             return block(updated)
         }
     }
 
+    private suspend fun renewSilently(session: MusicSession) {
+        if (!session.canRefresh()) return
+        val updated = runCatching { login.refresh(session) }.getOrNull() ?: return
+        save(updated, (state.value as? AuthState.SignedIn)?.user ?: updated.profile())
+    }
+
     private suspend fun renew(session: MusicSession): MusicSession {
+        if (!session.canRefresh()) {
+            // Cookie-imported sessions have no refreshKey; keep current session alive instead of dropping!
+            return session
+        }
         val updated = try {
             login.refresh(session)
         } catch (error: OnduneException) {
-            if (error.kind != FailureKind.NETWORK) mutableState.value = AuthState.Expired
+            // Only mark Expired on explicit SESSION_EXPIRED from upstream, NEVER on NETWORK/UNAVAILABLE hiccups!
+            if (error.kind == FailureKind.SESSION_EXPIRED) {
+                mutableState.value = AuthState.Expired
+            }
             throw error
         }
         save(updated, (state.value as? AuthState.SignedIn)?.user ?: updated.profile())
@@ -186,6 +236,10 @@ internal class AccountRepository @Inject constructor(
     private suspend fun <T> locked(block: suspend () -> T): T {
         started.join()
         return mutex.withLock { block() }
+    }
+
+    private companion object {
+        const val PROACTIVE_RENEW_WINDOW_MS = 24L * 60L * 60L * 1000L // Refresh 24h before expiry
     }
 }
 

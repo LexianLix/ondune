@@ -158,6 +158,7 @@ fun OnduneApp(
     val uiPrefs by appViewModel.uiPrefs.collectAsStateWithLifecycle()
     val playback by appViewModel.playbackState.collectAsStateWithLifecycle()
     val dspTelemetry by appViewModel.dspTelemetry.collectAsStateWithLifecycle()
+    val customEqGains by appViewModel.customEqGains.collectAsStateWithLifecycle()
     val updateState by appViewModel.updateState.collectAsStateWithLifecycle()
     val shelfSongs by appViewModel.shelfSongs.collectAsStateWithLifecycle()
     val shelfLoading by appViewModel.shelfLoading.collectAsStateWithLifecycle()
@@ -637,6 +638,8 @@ fun OnduneApp(
                 visible = fullPlayerOpen,
                 playback = playback,
                 positionMsFlow = appViewModel.positionMs,
+                audioEnergyFlow = appViewModel.audioEnergy,
+                audioReactiveMultiplier = uiPrefs.audioReactiveMode.multiplier,
                 isLiked = currentLiked,
                 atmosphere = atmosphere,
                 miniCoverBounds = miniCoverBounds,
@@ -785,10 +788,16 @@ fun OnduneApp(
                 playback = playback,
                 presets = eqPresets,
                 dspTelemetry = dspTelemetry,
+                customEqGains = customEqGains,
+                audioReactiveMode = uiPrefs.audioReactiveMode,
                 onSelectSpeed = appViewModel::setSpeed,
                 onSelectSleepTimer = appViewModel::setSleepTimer,
                 onSelectEqualizer = appViewModel::setEqualizerPreset,
+                onUpdateCustomEqGains = appViewModel::setCustomEqualizerGains,
                 onToggleLoudnessLeveling = appViewModel::setLoudnessLeveling,
+                onSelectCrossfadeSeconds = appViewModel::setCrossfadeSeconds,
+                onToggleHeadphoneAutoResume = appViewModel::setHeadphoneAutoResume,
+                onSelectAudioReactiveMode = appViewModel::setAudioReactiveMode,
                 onToggleSkipSilence = appViewModel::setSkipSilence,
                 onToggleSleepEndOfTrack = appViewModel::setSleepEndOfTrack,
                 onDismiss = { showAudioFxSheet = false },

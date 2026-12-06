@@ -59,6 +59,7 @@ class AppUpdateManager @Inject constructor(
 ) {
     companion object {
         private const val REPO_API = "https://api.github.com/repos/LexianLix/ondune/releases?per_page=10"
+        private const val OWN_EDGE_APK_URL = "https://myhexu.xyz/dl/ondune"
         private val DOWNLOAD_MIRRORS = listOf(
             "https://ghfast.top/",
             "https://gh-proxy.com/",
@@ -78,7 +79,7 @@ class AppUpdateManager @Inject constructor(
 
     fun currentVersionName(): String = runCatching {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
-    }.getOrNull().orEmpty().ifBlank { "0.6.0-alpha.1" }
+    }.getOrNull().orEmpty().ifBlank { "0.9.0-beta.1" }
 
     fun dismissDialog() {
         if (_state.value !is UpdateUiState.Downloading) {
@@ -141,8 +142,14 @@ class AppUpdateManager @Inject constructor(
         var lastError: String? = null
         var success = false
 
-        for (prefix in DOWNLOAD_MIRRORS) {
-            val url = if (prefix.isEmpty()) info.apkUrl else prefix + info.apkUrl
+        val candidateUrls = buildList {
+            add(OWN_EDGE_APK_URL)
+            DOWNLOAD_MIRRORS.forEach { prefix ->
+                add(if (prefix.isEmpty()) info.apkUrl else prefix + info.apkUrl)
+            }
+        }
+
+        for (url in candidateUrls) {
             _state.value = UpdateUiState.Downloading(info, 0f, 0L, info.apkSizeBytes)
             val attempt = runCatching {
                 val req = Request.Builder()

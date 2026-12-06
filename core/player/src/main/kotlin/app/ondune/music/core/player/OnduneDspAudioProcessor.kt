@@ -27,6 +27,7 @@ data class DspTelemetry(
     val targetLufs: Float = -14.0f,
     val appliedGainDb: Float = 0.0f,
     val bitPerfectPassthrough: Boolean = true,
+    val audioEnergy: Float = 0f,
 )
 
 /**
@@ -48,6 +49,14 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
         private const val MAX_GAIN_DB = 9.0
         private const val LIMITER_CEILING = 0.96605088 // -0.3 dBFS
         private const val LIMITER_KNEE = 0.85
+
+        const val CUSTOM_EQ_PRESET_ID = 100
+        val CUSTOM_BAND_FREQS_HZ: DoubleArray = doubleArrayOf(
+            31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0
+        )
+        val CUSTOM_BAND_LABELS: List<String> = listOf(
+            "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"
+        )
 
         val BUILTIN_PRESETS: List<EqualizerPreset> = listOf(
             EqualizerPreset(0, "深邃低音"),
@@ -212,19 +221,29 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
     private var desiredPresetId: Int? = null
 
     @Volatile
+    private var desiredCustomGains: FloatArray = FloatArray(10) { 0f }
+
+    @Volatile
+    private var customGainsRevision: Int = 0
+
+    @Volatile
     private var desiredLeveling: Boolean = false
 
     @Volatile
     private var latestTelemetry: DspTelemetry = DspTelemetry()
 
+    @Volatile
+    private var latestEnergy: Float = 0f
+
     private var activePresetId: Int? = null
+    private var activeCustomRevision: Int = 0
     private var activeLeveling: Boolean = false
 
     private var sampleRate: Double = 48000.0
     private var channelCount: Int = 2
     private var isFloatEncoding: Boolean = false
 
-    private val bandCount = 5
+    private val bandCount = 10
     private var curCoeffs = Array(bandCount) { Biquad() }
     private var prevCoeffs = Array(bandCount) { Biquad() }
     private var curBanks = Array(2) { ChannelFilterBank(bandCount) }
@@ -241,11 +260,31 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
     private var currentAgcGainDb = 0.0
     private var sampleCounter = 0
 
+    // Real-time zero-overhead bass + RMS energy envelope for Audio-Reactive AGSL visuals
+    private var bassLpState = 0.0
+    private var smoothedEnergy = 0.0
+
     fun setPreset(presetId: Int?) {
-        val normalized = presetId?.takeIf { id -> BUILTIN_PRESETS.any { it.id == id } }
+        val normalized = when {
+            presetId == CUSTOM_EQ_PRESET_ID -> CUSTOM_EQ_PRESET_ID
+            presetId != null && BUILTIN_PRESETS.any { it.id == presetId } -> presetId
+            else -> null
+        }
         desiredPresetId = normalized
         publishTelemetry()
     }
+
+    fun setCustomBandGains(gainsDb: List<Float>) {
+        val next = FloatArray(10) { idx ->
+            gainsDb.getOrElse(idx) { 0f }.coerceIn(-12f, 12f)
+        }
+        desiredCustomGains = next
+        customGainsRevision++
+        desiredPresetId = CUSTOM_EQ_PRESET_ID
+        publishTelemetry()
+    }
+
+    fun customBandGains(): List<Float> = desiredCustomGains.toList()
 
     fun setLoudnessLeveling(enabled: Boolean) {
         desiredLeveling = enabled
@@ -255,6 +294,7 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
     fun currentPresetId(): Int? = desiredPresetId
     fun isLoudnessLevelingEnabled(): Boolean = desiredLeveling
     fun telemetry(): DspTelemetry = latestTelemetry
+    fun reactiveEnergy(): Float = latestEnergy
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
@@ -278,6 +318,7 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
         kCoeffs[1].configureHighPass(sampleRate, 38.0, 0.5)
 
         activePresetId = desiredPresetId
+        activeCustomRevision = customGainsRevision
         activeLeveling = desiredLeveling
         rebuildCoeffs(activePresetId, curCoeffs)
         for (i in 0 until bandCount) prevCoeffs[i].copyFrom(curCoeffs[i])
@@ -293,6 +334,9 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
         fadeRemaining = 0
         meanSquarePower = 0.0398
         currentAgcGainDb = 0.0
+        bassLpState = 0.0
+        smoothedEnergy = 0.0
+        latestEnergy = 0f
     }
 
     override fun onReset() {
@@ -305,14 +349,16 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
 
         // Detect parameter changes and trigger 35ms zero-pop dual-bank cosine crossfade
         val targetPreset = desiredPresetId
+        val targetRev = customGainsRevision
         val targetLeveling = desiredLeveling
-        if (targetPreset != activePresetId || targetLeveling != activeLeveling) {
+        if (targetPreset != activePresetId || targetRev != activeCustomRevision || targetLeveling != activeLeveling) {
             for (i in 0 until bandCount) prevCoeffs[i].copyFrom(curCoeffs[i])
             for (ch in 0 until channelCount) {
                 System.arraycopy(curBanks[ch].z1, 0, prevBanks[ch].z1, 0, bandCount)
                 System.arraycopy(curBanks[ch].z2, 0, prevBanks[ch].z2, 0, bandCount)
             }
             activePresetId = targetPreset
+            activeCustomRevision = targetRev
             activeLeveling = targetLeveling
             rebuildCoeffs(activePresetId, curCoeffs)
             fadeTotal = (sampleRate * 0.035).roundToInt().coerceAtLeast(1)
@@ -321,6 +367,8 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
 
         val bitPerfect = activePresetId == null && !activeLeveling && fadeRemaining == 0
         if (bitPerfect) {
+            // Read-only sparse energy peek so Audio-Reactive AGSL still pulses while keeping Bit-Perfect zero-mutation!
+            measureReactiveEnergyReadOnly(inputBuffer)
             val out = replaceOutputBuffer(remaining)
             out.put(inputBuffer)
             out.flip()
@@ -331,6 +379,9 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
         val bytesPerSample = if (isFloatEncoding) 4 else 2
         val frameSize = bytesPerSample * channelCount
         val frames = remaining / frameSize
+        var bufferSqSum = 0.0
+        var bufferBassSqSum = 0.0
+        val bassAlpha = (2.0 * PI * 145.0 / sampleRate).coerceIn(0.005, 0.35)
 
         // Time constants for ITU-R BS.1770-4 short-term power & AGC smoothing
         val powerAlpha = 1.0 - exp(-1.0 / (sampleRate * 0.40))
@@ -379,6 +430,12 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
                 val gained = eqOut * agcLinear
                 val limited = softLimit(gained)
 
+                if (ch == 0) {
+                    bufferSqSum += limited * limited
+                    bassLpState += bassAlpha * (limited - bassLpState)
+                    bufferBassSqSum += bassLpState * bassLpState
+                }
+
                 if (isFloatEncoding) {
                     out.putFloat(limited.toFloat())
                 } else {
@@ -407,11 +464,58 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
             }
         }
 
+        if (frames > 0) {
+            val rms = sqrt(bufferSqSum / frames)
+            val bassRms = sqrt(bufferBassSqSum / frames)
+            updateReactiveEnvelope(rms * 0.45 + bassRms * 1.15)
+        }
+
         // Copy any trailing partial bytes safely
         while (inputBuffer.hasRemaining()) {
             out.put(inputBuffer.get())
         }
         out.flip()
+    }
+
+    private fun measureReactiveEnergyReadOnly(inputBuffer: ByteBuffer) {
+        val bytesPerSample = if (isFloatEncoding) 4 else 2
+        val frameSize = bytesPerSample * channelCount
+        if (frameSize <= 0) return
+        val start = inputBuffer.position()
+        val limit = inputBuffer.limit()
+        val frames = (limit - start) / frameSize
+        if (frames <= 0) return
+        val step = (frames / 64).coerceAtLeast(1)
+        val bassAlpha = (2.0 * PI * 145.0 / (sampleRate / step)).coerceIn(0.05, 0.55)
+        var sqSum = 0.0
+        var bassSqSum = 0.0
+        var count = 0
+        var f = 0
+        while (f < frames) {
+            val pos = start + f * frameSize
+            val sample = if (isFloatEncoding) {
+                inputBuffer.getFloat(pos).toDouble()
+            } else {
+                inputBuffer.getShort(pos).toDouble() / 32768.0
+            }
+            sqSum += sample * sample
+            bassLpState += bassAlpha * (sample - bassLpState)
+            bassSqSum += bassLpState * bassLpState
+            count++
+            f += step
+        }
+        if (count > 0) {
+            val rms = sqrt(sqSum / count)
+            val bassRms = sqrt(bassSqSum / count)
+            updateReactiveEnvelope(rms * 0.45 + bassRms * 1.15)
+        }
+    }
+
+    private fun updateReactiveEnvelope(rawLevel: Double) {
+        val normalized = (rawLevel * 2.4).coerceIn(0.0, 1.0)
+        val alpha = if (normalized > smoothedEnergy) 0.42 else 0.14
+        smoothedEnergy += alpha * (normalized - smoothedEnergy)
+        latestEnergy = smoothedEnergy.toFloat().coerceIn(0f, 1f)
     }
 
     private fun softLimit(x: Double): Double {
@@ -424,6 +528,23 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
     }
 
     private fun rebuildCoeffs(presetId: Int?, target: Array<Biquad>) {
+        if (presetId == CUSTOM_EQ_PRESET_ID) {
+            val gains = desiredCustomGains
+            for (i in 0 until bandCount) {
+                val freq = CUSTOM_BAND_FREQS_HZ[i]
+                val gain = gains.getOrElse(i) { 0f }.toDouble()
+                if (abs(gain) < 0.05) {
+                    target[i].setIdentity()
+                } else {
+                    when (i) {
+                        0 -> target[i].configureLowShelf(sampleRate, freq, gain, 0.85)
+                        bandCount - 1 -> target[i].configureHighShelf(sampleRate, freq, gain, 0.85)
+                        else -> target[i].configurePeaking(sampleRate, freq, gain, 1.41)
+                    }
+                }
+            }
+            return
+        }
         val specs = specsForPreset(presetId)
         for (i in 0 until bandCount) {
             if (i < specs.size) {
@@ -441,7 +562,10 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
 
     private fun publishTelemetry() {
         val lufs = if (meanSquarePower > 1e-7) (-0.691 + 10.0 * log10(meanSquarePower)).toFloat() else -45f
-        val pName = BUILTIN_PRESETS.firstOrNull { it.id == desiredPresetId }?.name ?: "原声直通"
+        val pName = when (desiredPresetId) {
+            CUSTOM_EQ_PRESET_ID -> "自定义 10 段"
+            else -> BUILTIN_PRESETS.firstOrNull { it.id == desiredPresetId }?.name ?: "原声直通"
+        }
         latestTelemetry = DspTelemetry(
             presetId = desiredPresetId,
             presetName = pName,
@@ -450,6 +574,7 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
             targetLufs = TARGET_LUFS.toFloat(),
             appliedGainDb = if (desiredLeveling) currentAgcGainDb.toFloat() else 0f,
             bitPerfectPassthrough = desiredPresetId == null && !desiredLeveling,
+            audioEnergy = latestEnergy,
         )
     }
 }

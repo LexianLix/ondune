@@ -5,6 +5,7 @@ import app.ondune.music.core.network.KuGouApi
 import app.ondune.music.core.network.KuWoApi
 import app.ondune.music.core.network.NetEaseApi
 import app.ondune.music.core.network.ShareLinkParser
+import app.ondune.music.core.network.SubsonicApi
 import app.ondune.music.core.network.XimalayaApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -26,9 +27,11 @@ internal class CatalogRepositories @Inject constructor(
     private val kuGouApi: KuGouApi,
     private val kuWoApi: KuWoApi,
     private val ximalayaApi: XimalayaApi,
+    private val subsonicApi: SubsonicApi,
     private val shareLinkParser: ShareLinkParser,
     private val multiAccount: MultiPlatformAccountHub,
     private val localPlaylists: LocalPlaylistStore,
+    private val localAudioScanner: LocalAudioScanner,
     private val podcastStore: PodcastSubscriptionStore,
 ) : BrowseRepository, SearchRepository, HomeRepository, SongDetailRepository, LibraryRepository {
     private val mocked get() = settings.useMockData.value
@@ -86,6 +89,11 @@ internal class CatalogRepositories @Inject constructor(
             val (_, songs) = shareLinkParser.fetchKuGouPlaylist(id.removePrefix(KuGouApi.PREFIX))
             return songs.slice(page, pageSize)
         }
+        if (SubsonicApi.isSubsonicId(id)) {
+            val session = multiAccount.currentSubsonicSession()
+                ?: fail(FailureKind.SIGN_IN_REQUIRED, "请先在账号中心连接 Navidrome 私有云")
+            return subsonicApi.playlistSongs(session, id).slice(page, pageSize)
+        }
         if (KuWoApi.isKuWoId(id)) {
             val (_, songs) = shareLinkParser.fetchKuWoPlaylist(id.removePrefix(KuWoApi.PREFIX))
             return songs.slice(page, pageSize)
@@ -94,6 +102,11 @@ internal class CatalogRepositories @Inject constructor(
     }
 
     override suspend fun albumSongs(mid: String, page: Int, pageSize: Int): Page<Song> {
+        if (SubsonicApi.isSubsonicId(mid)) {
+            val session = multiAccount.currentSubsonicSession()
+                ?: fail(FailureKind.SIGN_IN_REQUIRED, "请先在账号中心连接 Navidrome 私有云")
+            return subsonicApi.albumSongs(session, mid).slice(page, pageSize)
+        }
         if (NetEaseApi.isNetEaseId(mid)) {
             val neId = NetEaseApi.parseId(mid) ?: fail(FailureKind.INVALID_RESPONSE, "无效的网易云专辑 ID")
             return netEaseApi.albumSongs(neId, multiAccount.currentNetEaseCookie()).slice(page, pageSize)
@@ -139,6 +152,20 @@ internal class CatalogRepositories @Inject constructor(
             AudioSource.NETEASE -> netEaseApi.search(query, type, page, pageSize, multiAccount.currentNetEaseCookie())
             AudioSource.KUGOU -> kuGouApi.search(query, type, page, pageSize)
             AudioSource.KUWO -> kuWoApi.search(query, type, page, pageSize)
+            AudioSource.SUBSONIC -> {
+                val session = multiAccount.currentSubsonicSession()
+                val songs = if (session != null && type == SearchType.SONG) {
+                    subsonicApi.search(session, query, pageSize)
+                } else emptyList()
+                SearchResult(type = type, page = page, songs = songs)
+            }
+            AudioSource.LOCAL -> {
+                val q = query.trim().lowercase()
+                val songs = localAudioScanner.songs.value.filter { s ->
+                    s.title.lowercase().contains(q) || s.artists.any { it.name.lowercase().contains(q) }
+                }
+                SearchResult(type = type, page = page, songs = songs)
+            }
             null -> coroutineScope {
                 val perSource = (pageSize / 3).coerceAtLeast(8)
                 val qqDef = async { runCatching { remote.search(query, type, page, perSource) }.getOrNull() }
@@ -206,6 +233,11 @@ internal class CatalogRepositories @Inject constructor(
             runCatching { netEaseApi.userPlaylists(neSession.userId, neSession.cookieHeader).first }
                 .getOrNull()?.let { merged += it }
         }
+        // 4. Navidrome / OpenSubsonic playlists (if connected)
+        val subSession = multiAccount.currentSubsonicSession()
+        if (subSession != null) {
+            runCatching { subsonicApi.playlists(subSession) }.getOrNull()?.let { merged += it }
+        }
         return merged.slice(page, pageSize)
     }
 
@@ -268,6 +300,27 @@ internal class CatalogRepositories @Inject constructor(
     override suspend fun lyrics(song: Song): LyricData {
         if (mocked) return mock.lyrics()
         if (song.contentKind != ContentKind.MUSIC) return LyricData(emptyList())
+        if (song.source == AudioSource.LOCAL || LocalAudioScanner.isLocalId(song.mid)) {
+            localAudioScanner.readSiblingLyrics(song)?.let { return it }
+            val query = "${song.title} ${song.artists.firstOrNull()?.name.orEmpty()}".trim()
+            val neSong = runCatching {
+                netEaseApi.search(query, SearchType.SONG, 1, 1, multiAccount.currentNetEaseCookie()).songs.firstOrNull()
+            }.getOrNull()
+            if (neSong != null) {
+                return netEaseApi.lyrics(NetEaseApi.parseId(neSong.mid) ?: neSong.id, multiAccount.currentNetEaseCookie())
+            }
+            return LyricData(emptyList())
+        }
+        if (song.source == AudioSource.SUBSONIC || SubsonicApi.isSubsonicId(song.mid)) {
+            val query = "${song.title} ${song.artists.firstOrNull()?.name.orEmpty()}".trim()
+            val neSong = runCatching {
+                netEaseApi.search(query, SearchType.SONG, 1, 1, multiAccount.currentNetEaseCookie()).songs.firstOrNull()
+            }.getOrNull()
+            if (neSong != null) {
+                return netEaseApi.lyrics(NetEaseApi.parseId(neSong.mid) ?: neSong.id, multiAccount.currentNetEaseCookie())
+            }
+            return LyricData(emptyList())
+        }
         if (song.source == AudioSource.NETEASE || NetEaseApi.isNetEaseId(song.mid)) {
             val neId = NetEaseApi.parseId(song.mid) ?: song.id
             return netEaseApi.lyrics(neId, multiAccount.currentNetEaseCookie())
@@ -295,6 +348,9 @@ internal class CatalogRepositories @Inject constructor(
     override suspend fun comments(song: Song, page: Int, pageSize: Int): Page<Comment> {
         if (mocked) return mock.comments(song).slice(page, pageSize)
         if (song.contentKind != ContentKind.MUSIC) return Page(emptyList())
+        if (song.source == AudioSource.LOCAL || song.source == AudioSource.SUBSONIC) {
+            return Page(emptyList())
+        }
         if (song.source == AudioSource.NETEASE || NetEaseApi.isNetEaseId(song.mid)) {
             val neId = NetEaseApi.parseId(song.mid) ?: song.id
             return netEaseApi.comments(neId, page, pageSize, multiAccount.currentNetEaseCookie())

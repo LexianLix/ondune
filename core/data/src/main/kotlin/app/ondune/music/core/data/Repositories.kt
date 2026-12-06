@@ -51,9 +51,16 @@ interface MultiPlatformRepository {
     val kuGouState: StateFlow<AuthState>
     val kuWoState: StateFlow<AuthState>
     val ximalayaState: StateFlow<AuthState>
+    val subsonicState: StateFlow<AuthState>
     val localPlaylists: StateFlow<List<LocalPlaylist>>
     val podcastFeeds: StateFlow<List<PodcastFeed>>
+    val localAudioSongs: StateFlow<List<Song>>
+    val localScanning: StateFlow<Boolean>
 
+    suspend fun beginNetEaseQr(): NetEaseQrSession
+    suspend fun pollNetEaseQr(session: NetEaseQrSession): NetEaseQrSession
+    suspend fun sendNetEaseSmsCode(phone: String, ctcode: Int = 86)
+    suspend fun loginNetEaseWithSms(phone: String, captcha: String, ctcode: Int = 86): UserProfile
     suspend fun loginNetEaseWithCookie(cookie: String): UserProfile
     suspend fun refreshNetEase(): UserProfile
     suspend fun signOutNetEase()
@@ -63,6 +70,16 @@ interface MultiPlatformRepository {
     suspend fun signOutKuWo()
     suspend fun loginXimalayaWithCookie(cookie: String): UserProfile
     suspend fun signOutXimalaya()
+    suspend fun loginSubsonic(serverUrl: String, username: String, password: String): UserProfile
+    suspend fun signOutSubsonic()
+
+    suspend fun scanLocalAudio(): List<Song>
+    suspend fun subsonicRandomSongs(size: Int = 50): List<Song>
+    suspend fun subsonicRecentAlbums(size: Int = 24): List<Album>
+    suspend fun subsonicAlbumSongs(albumId: String): List<Song>
+    suspend fun subsonicPlaylists(): List<Playlist>
+    suspend fun subsonicPlaylistSongs(playlistId: String): List<Song>
+    suspend fun searchSubsonic(query: String): List<Song>
 
     suspend fun importPlaylistFromShareText(input: String): Playlist
     suspend fun createLocalPlaylist(title: String): Playlist

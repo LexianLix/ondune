@@ -31,6 +31,9 @@ data class PlaybackState(
     val sleepEndOfTrack: Boolean = false,
     val equalizerPreset: Int? = null,
     val error: PlaybackFailure? = null,
+    val activeFallbackSource: AudioSource? = null,
+    val crossfadeSeconds: Int = 0,
+    val headphoneAutoResume: Boolean = false,
 )
 
 data class PlaybackFailure(val kind: FailureKind, val detail: String)

@@ -6,64 +6,126 @@ import android.security.keystore.KeyProperties
 import app.ondune.music.core.network.MusicSession
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.security.KeyStore
+import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-internal class CredentialVault @Inject constructor(@ApplicationContext context: Context) {
+internal class CredentialVault @Inject constructor(@ApplicationContext private val context: Context) {
     private val preferences = context.getSharedPreferences("credentials", Context.MODE_PRIVATE)
+    private val fallbackKeyFile = File(context.noBackupFilesDir, ".ondune_vault_k2")
+    private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun load(): MusicSession? = loadRaw(NAME)?.let { raw ->
-        Json.decodeFromString<MusicSession>(raw)
+        json.decodeFromString<MusicSession>(raw)
     }
 
     suspend fun store(session: MusicSession) {
-        storeRaw(NAME, Json.encodeToString(MusicSession.serializer(), session))
+        storeRaw(NAME, json.encodeToString(MusicSession.serializer(), session))
     }
 
     suspend fun clear() = clearSlot(NAME)
 
     suspend fun loadRaw(slot: String): String? = withContext(Dispatchers.IO) {
-        val stored = preferences.getString(slot, null) ?: return@withContext null
-        val payload = Base64.getDecoder().decode(stored)
+        val primary = preferences.getString(slot, null)
+        if (primary != null) {
+            // Retry AndroidKeyStore up to 3 times to survive transient OEM ROM keystore hiccups
+            for (attempt in 0..2) {
+                val decrypted = runCatching { decryptWithKey(primary, slot, key(create = false)) }.getOrNull()
+                if (decrypted != null) return@withContext decrypted
+                if (attempt < 2) delay(60L * (attempt + 1))
+            }
+        }
+        // Fallback recovery if OEM OS update / biometric reset invalidated AndroidKeyStore key
+        val backup = preferences.getString(backupKey(slot), null) ?: return@withContext null
+        val recovered = runCatching {
+            decryptWithKey(backup, backupKey(slot), fallbackSecretKey(create = false) ?: return@runCatching null)
+        }.getOrNull()
+        if (recovered != null) {
+            // Re-seal primary silently so future reads use AndroidKeyStore again
+            runCatching { storeRaw(slot, recovered) }
+        }
+        recovered
+    }
+
+    suspend fun storeRaw(slot: String, text: String) = withContext(Dispatchers.IO) {
+        val primaryEncrypted = runCatching {
+            encryptWithKey(text, slot, key(create = true))
+        }.getOrNull()
+        val backupEncrypted = runCatching {
+            encryptWithKey(text, backupKey(slot), fallbackSecretKey(create = true)!!)
+        }.getOrNull()
+        check(primaryEncrypted != null || backupEncrypted != null) { "Unable to encrypt credential" }
+        val editor = preferences.edit()
+        if (primaryEncrypted != null) editor.putString(slot, primaryEncrypted)
+        if (backupEncrypted != null) editor.putString(backupKey(slot), backupEncrypted)
+        check(editor.commit())
+    }
+
+    suspend fun clearSlot(slot: String) = withContext(Dispatchers.IO) {
+        check(preferences.edit().remove(slot).remove(backupKey(slot)).commit())
+    }
+
+    private fun encryptWithKey(text: String, aad: String, secretKey: SecretKey): String {
+        val plaintext = text.encodeToByteArray()
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+            check(cipher.iv.size == 12)
+            cipher.updateAAD(aad.encodeToByteArray())
+            val payload = byteArrayOf(FORMAT) + cipher.iv + cipher.doFinal(plaintext)
+            Base64.getEncoder().encodeToString(payload)
+        } finally {
+            plaintext.fill(0)
+        }
+    }
+
+    private fun decryptWithKey(encoded: String, aad: String, secretKey: SecretKey): String {
+        val payload = Base64.getDecoder().decode(encoded)
         require(payload.size >= 29 && payload[0] == FORMAT)
         val plaintext = Cipher.getInstance(TRANSFORMATION).run {
-            init(Cipher.DECRYPT_MODE, key(create = false), GCMParameterSpec(128, payload, 1, 12))
-            updateAAD(slot.encodeToByteArray())
+            init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, payload, 1, 12))
+            updateAAD(aad.encodeToByteArray())
             doFinal(payload, 13, payload.size - 13)
         }
-        try {
+        return try {
             plaintext.decodeToString()
         } finally {
             plaintext.fill(0)
         }
     }
 
-    suspend fun storeRaw(slot: String, text: String) = withContext(Dispatchers.IO) {
-        val plaintext = text.encodeToByteArray()
-        try {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, key(create = true))
-            check(cipher.iv.size == 12)
-            cipher.updateAAD(slot.encodeToByteArray())
-            val payload = byteArrayOf(FORMAT) + cipher.iv + cipher.doFinal(plaintext)
-            check(preferences.edit().putString(slot, Base64.getEncoder().encodeToString(payload)).commit())
-        } finally {
-            plaintext.fill(0)
+    private fun fallbackSecretKey(create: Boolean): SecretKey? {
+        if (fallbackKeyFile.isFile) {
+            val bytes = runCatching { fallbackKeyFile.readBytes() }.getOrNull()
+            if (bytes != null && bytes.size == 32) return SecretKeySpec(bytes, "AES")
         }
+        if (!create) return null
+        val raw = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        fallbackKeyFile.parentFile?.mkdirs()
+        val tmp = File(fallbackKeyFile.parentFile, "${fallbackKeyFile.name}.tmp")
+        tmp.writeBytes(raw)
+        tmp.setReadable(true, true)
+        tmp.setWritable(true, true)
+        if (!tmp.renameTo(fallbackKeyFile)) {
+            fallbackKeyFile.writeBytes(raw)
+            tmp.delete()
+        }
+        return SecretKeySpec(raw, "AES")
     }
 
-    suspend fun clearSlot(slot: String) = withContext(Dispatchers.IO) {
-        check(preferences.edit().remove(slot).commit())
-    }
+    private fun backupKey(slot: String) = "${slot}_b2"
 
     private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

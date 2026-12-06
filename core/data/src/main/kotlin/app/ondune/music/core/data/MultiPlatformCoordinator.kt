@@ -1,17 +1,21 @@
 package app.ondune.music.core.data
 
+import app.ondune.music.core.model.Album
 import app.ondune.music.core.model.AudioSource
 import app.ondune.music.core.model.AuthState
 import app.ondune.music.core.model.FailureKind
 import app.ondune.music.core.model.LocalPlaylist
+import app.ondune.music.core.model.NetEaseQrSession
 import app.ondune.music.core.model.OnduneException
 import app.ondune.music.core.model.Playlist
 import app.ondune.music.core.model.PodcastDirectoryItem
 import app.ondune.music.core.model.PodcastFeed
+import app.ondune.music.core.model.Song
 import app.ondune.music.core.model.UserProfile
 import app.ondune.music.core.network.NetEaseApi
 import app.ondune.music.core.network.PodcastRssApi
 import app.ondune.music.core.network.ShareLinkParser
+import app.ondune.music.core.network.SubsonicApi
 import app.ondune.music.core.network.XimalayaApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -24,11 +28,13 @@ import javax.inject.Singleton
 internal class MultiPlatformCoordinator @Inject constructor(
     private val hub: MultiPlatformAccountHub,
     private val localStore: LocalPlaylistStore,
+    private val localAudioScanner: LocalAudioScanner,
     private val podcastStore: PodcastSubscriptionStore,
     private val shareLinkParser: ShareLinkParser,
     private val netEaseApi: NetEaseApi,
     private val podcastRssApi: PodcastRssApi,
     private val ximalayaApi: XimalayaApi,
+    private val subsonicApi: SubsonicApi,
     private val remoteCatalog: RemoteCatalog,
 ) : MultiPlatformRepository {
 
@@ -36,9 +42,17 @@ internal class MultiPlatformCoordinator @Inject constructor(
     override val kuGouState: StateFlow<AuthState> = hub.kuGouState
     override val kuWoState: StateFlow<AuthState> = hub.kuWoState
     override val ximalayaState: StateFlow<AuthState> = hub.ximalayaState
+    override val subsonicState: StateFlow<AuthState> = hub.subsonicState
     override val localPlaylists: StateFlow<List<LocalPlaylist>> = localStore.playlists
     override val podcastFeeds: StateFlow<List<PodcastFeed>> = podcastStore.feeds
+    override val localAudioSongs: StateFlow<List<Song>> = localAudioScanner.songs
+    override val localScanning: StateFlow<Boolean> = localAudioScanner.scanning
 
+    override suspend fun beginNetEaseQr(): NetEaseQrSession = hub.beginNetEaseQr()
+    override suspend fun pollNetEaseQr(session: NetEaseQrSession): NetEaseQrSession = hub.pollNetEaseQr(session)
+    override suspend fun sendNetEaseSmsCode(phone: String, ctcode: Int) = hub.sendNetEaseSmsCode(phone, ctcode)
+    override suspend fun loginNetEaseWithSms(phone: String, captcha: String, ctcode: Int): UserProfile =
+        hub.loginNetEaseWithSms(phone, captcha, ctcode)
     override suspend fun loginNetEaseWithCookie(cookie: String): UserProfile = hub.loginNetEaseWithCookie(cookie)
     override suspend fun refreshNetEase(): UserProfile = hub.refreshNetEase()
     override suspend fun signOutNetEase() = hub.signOutNetEase()
@@ -51,6 +65,44 @@ internal class MultiPlatformCoordinator @Inject constructor(
 
     override suspend fun loginXimalayaWithCookie(cookie: String): UserProfile = hub.loginXimalayaWithCookie(cookie)
     override suspend fun signOutXimalaya() = hub.signOutXimalaya()
+
+    override suspend fun loginSubsonic(serverUrl: String, username: String, password: String): UserProfile =
+        hub.loginSubsonic(serverUrl, username, password)
+    override suspend fun signOutSubsonic() = hub.signOutSubsonic()
+
+    override suspend fun scanLocalAudio(): List<Song> = localAudioScanner.scan()
+
+    override suspend fun subsonicRandomSongs(size: Int): List<Song> {
+        val session = hub.currentSubsonicSession() ?: return emptyList()
+        return subsonicApi.randomSongs(session, size)
+    }
+
+    override suspend fun subsonicRecentAlbums(size: Int): List<Album> {
+        val session = hub.currentSubsonicSession() ?: return emptyList()
+        return subsonicApi.recentAlbums(session, size)
+    }
+
+    override suspend fun subsonicAlbumSongs(albumId: String): List<Song> {
+        val session = hub.currentSubsonicSession()
+            ?: throw OnduneException(FailureKind.SIGN_IN_REQUIRED, "请先连接 Navidrome / Subsonic 服务器")
+        return subsonicApi.albumSongs(session, albumId)
+    }
+
+    override suspend fun subsonicPlaylists(): List<Playlist> {
+        val session = hub.currentSubsonicSession() ?: return emptyList()
+        return subsonicApi.playlists(session)
+    }
+
+    override suspend fun subsonicPlaylistSongs(playlistId: String): List<Song> {
+        val session = hub.currentSubsonicSession()
+            ?: throw OnduneException(FailureKind.SIGN_IN_REQUIRED, "请先连接 Navidrome / Subsonic 服务器")
+        return subsonicApi.playlistSongs(session, playlistId)
+    }
+
+    override suspend fun searchSubsonic(query: String): List<Song> {
+        val session = hub.currentSubsonicSession() ?: return emptyList()
+        return subsonicApi.search(session, query)
+    }
 
     override suspend fun importPlaylistFromShareText(input: String): Playlist {
         val target = shareLinkParser.resolveShareTarget(input)

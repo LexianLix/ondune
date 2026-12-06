@@ -11,6 +11,7 @@ import app.ondune.music.core.network.PodcastRssApi
 import app.ondune.music.core.network.PublicWebApi
 import app.ondune.music.core.network.ShareLinkParser
 import app.ondune.music.core.network.StreamProtocol
+import app.ondune.music.core.network.SubsonicApi
 import app.ondune.music.core.network.XimalayaApi
 import dagger.Binds
 import dagger.Module
@@ -68,6 +69,7 @@ internal object DataModule {
     @Provides @Singleton fun kuWo(http: OkHttpClient) = KuWoApi(http)
     @Provides @Singleton fun podcastRss(http: OkHttpClient) = PodcastRssApi(http)
     @Provides @Singleton fun ximalaya(http: OkHttpClient) = XimalayaApi(http)
+    @Provides @Singleton fun subsonic(http: OkHttpClient) = SubsonicApi(http)
     @Provides @Singleton fun shareParser(http: OkHttpClient) = ShareLinkParser(http)
 }
 

@@ -36,12 +36,14 @@
 
 ---
 
-## ✨ Highlights
+## ✨ Highlights (v0.9.0-beta.1)
 
-- **Tactile Vinyl & Acrylic Craft**: Custom **AGSL RuntimeShader** liquid-glass vinyl turntable with interactive tonearm physics, 3D acrylic record rack browsing, and real-time album palette extraction (`Palette` + `Haze`).
-- **Focused Lyrics & Audio Engine**: Centered synchronized lyrics with wave progress bar, backed by **AndroidX Media3 (`ExoPlayer` + `MediaSession`)** for rock-solid background playback, queue orchestration, and lock-screen controls.
-- **Clean Multi-Module Android Architecture**: Strictly separated Kotlin/Gradle modules with Hilt DI, Room persistence, Coroutines Flow state management, and offline mock-data preview mode when signed out.
-- **Selectable Minimalist App Icons & Home Widget**: Built-in launcher icon themes (`Aurora`, `Obsidian`, `Opal`) and a 4×2 desktop playback widget.
+- **Resilient 6-Platform Auth & Mobile-First Login**: Hardened dual-backup encrypted credential vault with proactive keep-alive and domain-scoped sign-out; adds **native NetEase QR & SMS login**, one-tap **Save QR & Launch App**, a dedicated **Full-Screen Modal Login Browser** (Desktop/Mobile UA toggle, app-hijack scheme blocker, 800ms live cookie capture), and **1-tap smart clipboard credential detection**.
+- **Cross-Platform Grey-Track & 30s-Preview Auto-Fallback**: Automatically detects copyright-locked or 30s VIP trial streams and seamlessly resolves the full track across QQ / NetEase / KuGou / KuWo using title + artist + duration matching.
+- **Audio-Reactive AGSL Liquid Vinyl & 10-Band Custom EQ**: Zero-overhead real-time bass/RMS envelope drives organic AGSL vinyl & aurora pulse while preserving Bit-Perfect passthrough; upgraded 32-bit DSP sheet with interactive **10-band parametric EQ curve** and headphone presets.
+- **Local Lossless Library (`MediaStore`) + Navidrome / OpenSubsonic**: Scans on-device FLAC / ALAC / WAV / MP3 files with sibling `.lrc` or synced cloud lyrics, plus standard OpenSubsonic / Navidrome private cloud streaming.
+- **True Smooth Crossfade (0–8s) & Headphone Anti-Leak Guard**: Cosine crossfade transitions, instantaneous speaker-leak mute on headphone disconnect, and optional soft fade-in auto-resume on reconnect.
+- **Listening Report 1080P Vinyl Poster & Edge Updater**: Restrained listening stats & shareable monthly vinyl poster, primary edge mirror (`myhexu.xyz/dl/ondune`), and an `arm64-v8a` slimmed **5.9 MB** Release APK.
 
 ---
 
