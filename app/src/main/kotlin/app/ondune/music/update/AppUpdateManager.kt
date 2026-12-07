@@ -80,7 +80,7 @@ class AppUpdateManager @Inject constructor(
 
     fun currentVersionName(): String = runCatching {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
-    }.getOrNull().orEmpty().ifBlank { "0.9.1-beta.1" }
+    }.getOrNull().orEmpty().ifBlank { "0.10.0-beta.1" }
 
     fun dismissDialog() {
         if (_state.value !is UpdateUiState.Downloading) {

@@ -14,6 +14,7 @@ import app.ondune.music.core.model.Album
 import app.ondune.music.core.model.Artist
 import app.ondune.music.core.model.ArtistDetails
 import app.ondune.music.core.model.AudioSource
+import app.ondune.music.core.model.AudiobookProgress
 import app.ondune.music.core.model.AuthState
 import app.ondune.music.core.model.Chart
 import app.ondune.music.core.model.DownloadTask
@@ -52,6 +53,7 @@ import javax.inject.Inject
 // ---------------- Home ----------------
 
 data class HomeUiState(
+    val activeChannel: Int = 0, // 0 = 音乐, 1 = 播客, 2 = 听书 (persists across navigation!)
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val feed: HomeFeed = HomeFeed(),
@@ -64,6 +66,8 @@ data class HomeUiState(
     val podcastBusy: Boolean = false,
     val ximalayaHot: List<PodcastDirectoryItem> = emptyList(),
     val ximalayaMySubs: List<PodcastDirectoryItem> = emptyList(),
+    val ximalayaGenre: String = "全部",
+    val ximalayaGenreItems: List<PodcastDirectoryItem> = emptyList(),
     val ximalayaSearchResults: List<PodcastDirectoryItem> = emptyList(),
     val ximalayaLoading: Boolean = false,
     val ximalayaError: String? = null,
@@ -79,10 +83,65 @@ class HomeViewModel @Inject constructor(
 ) : ViewModel() {
 
     val podcastFeeds: StateFlow<List<PodcastFeed>> = multiPlatformRepository.podcastFeeds
+    val audiobookProgress: StateFlow<Map<String, AudiobookProgress>> = multiPlatformRepository.audiobookProgress
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
     private var discoveryCategoryId: String = "10000000"
+
+    fun selectChannel(channel: Int) {
+        val safe = channel.coerceIn(0, 2)
+        if (_uiState.value.activeChannel != safe) {
+            _uiState.value = _uiState.value.copy(activeChannel = safe)
+        }
+    }
+
+    fun selectXimalayaGenre(genre: String) {
+        if (_uiState.value.ximalayaGenre == genre && (genre == "全部" || _uiState.value.ximalayaGenreItems.isNotEmpty())) return
+        _uiState.value = _uiState.value.copy(ximalayaGenre = genre, ximalayaError = null)
+        if (genre == "全部") {
+            _uiState.value = _uiState.value.copy(ximalayaGenreItems = emptyList())
+            loadXimalayaHotIfNeeded(force = false)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(ximalayaLoading = true)
+            runCatching { multiPlatformRepository.searchXimalayaAudiobooks("$genre 有声小说") }
+                .onSuccess { items ->
+                    _uiState.value = _uiState.value.copy(
+                        ximalayaLoading = false,
+                        ximalayaGenreItems = items,
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        ximalayaLoading = false,
+                        ximalayaError = err.toFriendlyMessage(),
+                    )
+                }
+        }
+    }
+
+    fun toggleBookshelfItem(item: PodcastDirectoryItem, onDone: (String) -> Unit) {
+        val feedId = if (item.id.startsWith("xm_")) item.id else "xm_${item.feedUrl}"
+        viewModelScope.launch {
+            if (multiPlatformRepository.isInBookshelf(feedId)) {
+                runCatching { multiPlatformRepository.unsubscribePodcast(feedId) }
+                onDone("已将「${item.title}」移出书架")
+            } else {
+                _uiState.value = _uiState.value.copy(podcastBusy = true)
+                runCatching { multiPlatformRepository.subscribeXimalayaAlbum(item.feedUrl) }
+                    .onSuccess { feed ->
+                        _uiState.value = _uiState.value.copy(podcastBusy = false)
+                        onDone("已加入书架「${feed.title}」")
+                    }
+                    .onFailure { err ->
+                        _uiState.value = _uiState.value.copy(podcastBusy = false)
+                        onDone(err.toFriendlyMessage())
+                    }
+            }
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -682,7 +741,7 @@ class LibraryViewModel @Inject constructor(
 // ---------------- Collection Detail ----------------
 
 enum class CollectionKind {
-    PLAYLIST, ALBUM, CHART, LIKED, RECENT, DAILY, RADAR, NEW_SONGS, LOCAL_AUDIO, SUBSONIC_ALL
+    PLAYLIST, ALBUM, CHART, LIKED, RECENT, DAILY, RADAR, NEW_SONGS, LOCAL_AUDIO, SUBSONIC_ALL, AUDIOBOOK, PODCAST
 }
 
 data class CollectionUiState(
@@ -696,6 +755,15 @@ data class CollectionUiState(
     val songs: List<Song> = emptyList(),
     val nextPage: Int? = null,
     val error: String? = null,
+    val sourceLabel: String = "",
+    val isLongForm: Boolean = false,
+    val totalEpisodeCount: Int = 0,
+    val currentChapterPage: Int = 1,
+    val chapterPageSize: Int = 50,
+    val isAsc: Boolean = true,
+    val inBookshelf: Boolean = false,
+    val bookFeed: PodcastFeed? = null,
+    val resumeProgress: AudiobookProgress? = null,
 )
 
 @HiltViewModel
@@ -711,6 +779,29 @@ class CollectionViewModel @Inject constructor(
 
     private var currentKind: CollectionKind = CollectionKind.PLAYLIST
     private var currentId: String = ""
+    private var progressJob: Job? = null
+
+    private fun inferSourceLabel(kind: CollectionKind, id: String, songs: List<Song>): String {
+        if (kind == CollectionKind.AUDIOBOOK || id.startsWith("xm_")) return "喜马拉雅有声书"
+        if (kind == CollectionKind.PODCAST || id.startsWith("pod_")) return "播客节目"
+        if (kind == CollectionKind.LOCAL_AUDIO) return "本地无损音乐"
+        if (kind == CollectionKind.SUBSONIC_ALL || id.startsWith("sub_")) return "Navidrome 私有云"
+        if (id.startsWith("ne_")) return "网易云音乐"
+        if (id.startsWith("kg_")) return "酷狗音乐"
+        if (id.startsWith("kw_")) return "酷我音乐"
+        if (id.startsWith("local_")) return "本地自建歌单"
+        val firstSource = songs.firstOrNull()?.source
+        return when (firstSource) {
+            AudioSource.NETEASE -> "网易云音乐"
+            AudioSource.KUGOU -> "酷狗音乐"
+            AudioSource.KUWO -> "酷我音乐"
+            AudioSource.XIMALAYA -> "喜马拉雅有声书"
+            AudioSource.PODCAST_RSS -> "播客节目"
+            AudioSource.SUBSONIC -> "Navidrome 私有云"
+            AudioSource.LOCAL -> "本地无损音乐"
+            else -> "QQ 音乐"
+        }
+    }
 
     fun load(
         kind: CollectionKind,
@@ -721,8 +812,27 @@ class CollectionViewModel @Inject constructor(
         isOwned: Boolean = false,
         isCollected: Boolean = false,
     ) {
-        currentKind = kind
+        val effectiveKind = when {
+            kind == CollectionKind.AUDIOBOOK || id.startsWith("xm_") -> CollectionKind.AUDIOBOOK
+            kind == CollectionKind.PODCAST || id.startsWith("pod_") -> CollectionKind.PODCAST
+            else -> kind
+        }
+        currentKind = effectiveKind
         currentId = id
+        val isLongForm = effectiveKind == CollectionKind.AUDIOBOOK || effectiveKind == CollectionKind.PODCAST
+
+        progressJob?.cancel()
+        if (isLongForm) {
+            progressJob = viewModelScope.launch {
+                multiPlatformRepository.audiobookProgress.collect { map ->
+                    _uiState.value = _uiState.value.copy(
+                        resumeProgress = map[id],
+                        inBookshelf = multiPlatformRepository.isInBookshelf(id),
+                    )
+                }
+            }
+        }
+
         _uiState.value = CollectionUiState(
             loading = true,
             title = title,
@@ -730,11 +840,19 @@ class CollectionViewModel @Inject constructor(
             coverUrl = coverUrl,
             isOwned = isOwned,
             isCollected = isCollected,
+            sourceLabel = inferSourceLabel(effectiveKind, id, emptyList()),
+            isLongForm = isLongForm,
+            inBookshelf = if (isLongForm) multiPlatformRepository.isInBookshelf(id) else false,
+            resumeProgress = if (isLongForm) multiPlatformRepository.audiobookProgress.value[id] else null,
         )
+        if (effectiveKind == CollectionKind.AUDIOBOOK) {
+            loadAudiobookPage(page = 1, isAsc = true)
+            return
+        }
         viewModelScope.launch {
             runCatching {
-                when (kind) {
-                    CollectionKind.PLAYLIST -> browseRepository.playlistSongs(id, 1, 40)
+                when (effectiveKind) {
+                    CollectionKind.PLAYLIST, CollectionKind.PODCAST -> browseRepository.playlistSongs(id, 1, 50)
                     CollectionKind.ALBUM -> browseRepository.albumSongs(id, 1, 50)
                     CollectionKind.CHART -> browseRepository.chartSongs(id, 1, 50)
                     CollectionKind.LIKED -> libraryRepository.likedSongs(1, 50)
@@ -748,28 +866,125 @@ class CollectionViewModel @Inject constructor(
                     CollectionKind.SUBSONIC_ALL -> app.ondune.music.core.model.Page(
                         multiPlatformRepository.subsonicRandomSongs(80)
                     )
+                    CollectionKind.AUDIOBOOK -> app.ondune.music.core.model.Page(emptyList())
                 }
             }.onSuccess { page ->
-                if (kind == CollectionKind.RECENT) {
+                if (effectiveKind == CollectionKind.RECENT) {
                     libraryRepository.recentPlays.collect { recents ->
                         val songs = recents.map { it.song }
                         _uiState.value = _uiState.value.copy(
                             loading = false,
                             songs = songs,
+                            sourceLabel = "最近播放",
                             coverUrl = _uiState.value.coverUrl ?: songs.firstOrNull()?.coverUrl,
                         )
                     }
                 } else {
+                    val podFeed = if (effectiveKind == CollectionKind.PODCAST) {
+                        multiPlatformRepository.podcastFeeds.value.firstOrNull { it.id == id }
+                    } else null
                     _uiState.value = _uiState.value.copy(
                         loading = false,
                         songs = page.items,
                         nextPage = page.nextPage,
-                        coverUrl = _uiState.value.coverUrl ?: page.items.firstOrNull()?.coverUrl,
+                        totalEpisodeCount = podFeed?.episodes?.size ?: page.items.size,
+                        bookFeed = podFeed,
+                        subtitle = _uiState.value.subtitle.ifBlank { podFeed?.description.orEmpty() },
+                        sourceLabel = inferSourceLabel(effectiveKind, id, page.items),
+                        coverUrl = _uiState.value.coverUrl ?: podFeed?.coverUrl ?: page.items.firstOrNull()?.coverUrl,
                     )
                 }
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(loading = false, error = err.toFriendlyMessage())
             }
+        }
+    }
+
+    fun loadAudiobookPage(page: Int, isAsc: Boolean = _uiState.value.isAsc) {
+        if (currentKind != CollectionKind.AUDIOBOOK) return
+        val safePage = page.coerceAtLeast(1)
+        val pageSize = _uiState.value.chapterPageSize
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                loading = true,
+                error = null,
+                currentChapterPage = safePage,
+                isAsc = isAsc,
+            )
+            runCatching {
+                multiPlatformRepository.fetchXimalayaAlbumPage(
+                    albumId = currentId,
+                    page = safePage,
+                    pageSize = pageSize,
+                    isAsc = isAsc,
+                )
+            }.onSuccess { result ->
+                val feed = result.feed
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    title = _uiState.value.title.ifBlank { feed.title },
+                    subtitle = _uiState.value.subtitle.ifBlank {
+                        feed.description.ifBlank { feed.author }
+                    },
+                    coverUrl = _uiState.value.coverUrl ?: feed.coverUrl,
+                    songs = result.episodes,
+                    totalEpisodeCount = result.totalCount,
+                    currentChapterPage = result.page,
+                    nextPage = if (result.hasMore) result.page + 1 else null,
+                    bookFeed = feed,
+                    inBookshelf = multiPlatformRepository.isInBookshelf(currentId),
+                    sourceLabel = "喜马拉雅有声书",
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    error = err.toFriendlyMessage(),
+                )
+            }
+        }
+    }
+
+    fun toggleChapterOrder() {
+        if (currentKind == CollectionKind.AUDIOBOOK) {
+            loadAudiobookPage(page = 1, isAsc = !_uiState.value.isAsc)
+        } else if (currentKind == CollectionKind.PODCAST) {
+            val nextAsc = !_uiState.value.isAsc
+            _uiState.value = _uiState.value.copy(
+                isAsc = nextAsc,
+                songs = _uiState.value.songs.reversed(),
+            )
+        }
+    }
+
+    fun toggleBookshelf(onMessage: (String) -> Unit) {
+        val state = _uiState.value
+        val feed = state.bookFeed ?: PodcastFeed(
+            id = currentId,
+            title = state.title.ifBlank { "有声书" },
+            author = state.subtitle,
+            coverUrl = state.coverUrl,
+            rssUrl = if (currentId.startsWith("xm_")) "https://www.ximalaya.com/album/${currentId.removePrefix("xm_")}" else "",
+            source = if (currentId.startsWith("xm_")) AudioSource.XIMALAYA else AudioSource.PODCAST_RSS,
+            contentKind = if (currentKind == CollectionKind.AUDIOBOOK) app.ondune.music.core.model.ContentKind.AUDIOBOOK else app.ondune.music.core.model.ContentKind.PODCAST,
+            episodes = state.songs,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        viewModelScope.launch {
+            val added = runCatching { multiPlatformRepository.toggleXimalayaBookshelf(feed) }.getOrNull()
+            if (added != null) {
+                _uiState.value = _uiState.value.copy(inBookshelf = added)
+                onMessage(if (added) "已加入书架「${feed.title}」" else "已从书架移除「${feed.title}」")
+            }
+        }
+    }
+
+    fun updateBookSkip(introSec: Int, outroSec: Int, onMessage: (String) -> Unit) {
+        viewModelScope.launch {
+            multiPlatformRepository.setAudiobookSkip(currentId, introSec, outroSec)
+            onMessage(
+                if (introSec == 0 && outroSec == 0) "已关闭片头片尾跳过"
+                else "已设置跳过片头 ${introSec}s · 片尾 ${outroSec}s"
+            )
         }
     }
 
@@ -781,7 +996,11 @@ class CollectionViewModel @Inject constructor(
             _uiState.value = state.copy(loadingMore = true)
             runCatching {
                 when (currentKind) {
-                    CollectionKind.PLAYLIST -> browseRepository.playlistSongs(currentId, next, 40)
+                    CollectionKind.AUDIOBOOK -> {
+                        val res = multiPlatformRepository.fetchXimalayaAlbumPage(currentId, next, state.chapterPageSize, state.isAsc)
+                        app.ondune.music.core.model.Page(res.episodes, if (res.hasMore) next + 1 else null)
+                    }
+                    CollectionKind.PLAYLIST, CollectionKind.PODCAST -> browseRepository.playlistSongs(currentId, next, 50)
                     CollectionKind.ALBUM -> browseRepository.albumSongs(currentId, next, 50)
                     CollectionKind.CHART -> browseRepository.chartSongs(currentId, next, 50)
                     CollectionKind.LIKED -> libraryRepository.likedSongs(next, 50)

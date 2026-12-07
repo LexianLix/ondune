@@ -4,12 +4,14 @@ import app.ondune.music.core.model.Album
 import app.ondune.music.core.model.Artist
 import app.ondune.music.core.model.AudioQuality
 import app.ondune.music.core.model.AudioSource
+import app.ondune.music.core.model.AudiobookChapterPage
 import app.ondune.music.core.model.ContentKind
 import app.ondune.music.core.model.FailureKind
 import app.ondune.music.core.model.OnduneException
 import app.ondune.music.core.model.PodcastDirectoryItem
 import app.ondune.music.core.model.PodcastFeed
 import app.ondune.music.core.model.Song
+import app.ondune.music.core.model.TranscriptSegment
 import app.ondune.music.core.model.UserProfile
 import app.ondune.music.core.model.VipType
 import kotlinx.coroutines.Dispatchers
@@ -22,12 +24,16 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
 
 @Serializable
 data class XimalayaSession(
@@ -163,6 +169,7 @@ class XimalayaApi(http: OkHttpClient) {
 
     suspend fun hotAudiobooks(cookie: String? = null): List<PodcastDirectoryItem> = withContext(Dispatchers.IO) {
         // 1. Primary: Official mobile category recommends for Audiobooks (categoryId=3)
+        // Strictly filter for real albums with valid `albumId` — skip UI shortcut modules (moduleType=14 "糖葫芦")!
         val recommended = runCatching {
             val root = getJson(
                 "https://mobile.ximalaya.com/mobile/discovery/v3/category/recommends?categoryId=3&contentType=album&device=android&version=9.2.0",
@@ -174,13 +181,16 @@ class XimalayaApi(http: OkHttpClient) {
             val seen = HashSet<String>()
             for (mod in modules) {
                 val modObj = mod.asXmObj() ?: continue
+                val moduleType = modObj.xmLong("moduleType") ?: 0L
+                // Skip shortcut/banner/ranking container modules that don't hold direct album items
+                if (moduleType in setOf(2L, 10L, 11L, 14L)) continue
                 val modTitle = modObj.xmStr("title").ifBlank { "热门有声书" }
                 val list = modObj["list"]?.asXmArr().orEmpty()
                 for (elem in list) {
                     val o = elem.asXmObj() ?: continue
-                    val id = o.xmStr("albumId").ifBlank { o.xmStr("id") }
-                    if (id.isBlank() || !seen.add(id)) continue
-                    val title = o.xmStr("title")
+                    val id = o.xmStr("albumId").trim()
+                    if (id.isBlank() || id == "0" || !seen.add(id)) continue
+                    val title = o.xmStr("title").trim()
                     if (title.isBlank()) continue
                     val cover = o.xmStr("coverLarge")
                         .ifBlank { o.xmStr("coverMiddle") }
@@ -189,22 +199,22 @@ class XimalayaApi(http: OkHttpClient) {
                     out += PodcastDirectoryItem(
                         id = "$PREFIX$id",
                         title = title,
-                        author = o.xmStr("nickname"),
+                        author = o.xmStr("nickname").ifBlank { o.xmStr("intro").take(24) },
                         coverUrl = cover,
                         feedUrl = id,
                         genre = modTitle,
                         source = AudioSource.XIMALAYA,
                     )
-                    if (out.size >= 24) break
+                    if (out.size >= 36) break
                 }
-                if (out.size >= 24) break
+                if (out.size >= 36) break
             }
             out
         }.getOrDefault(emptyList())
         if (recommended.isNotEmpty()) return@withContext recommended
 
         // 2. Fallback: mobile search for popular audiobooks
-        runCatching { searchAlbums("有声小说", 1, 20, cookie) }.getOrDefault(emptyList())
+        runCatching { searchAlbums("有声小说", 1, 24, cookie) }.getOrDefault(emptyList())
     }
 
     suspend fun userSubscriptions(cookie: String?): List<PodcastDirectoryItem> = withContext(Dispatchers.IO) {
@@ -263,19 +273,36 @@ class XimalayaApi(http: OkHttpClient) {
         page: Int = 1,
         pageSize: Int = 50,
         cookie: String? = null,
-    ): Pair<PodcastFeed, List<Song>> = withContext(Dispatchers.IO) {
-        val cleanId = albumId.removePrefix(PREFIX)
+    ): Pair<PodcastFeed, List<Song>> {
+        val result = albumTracksPage(albumId, page, pageSize, isAsc = true, cookie = cookie)
+        return result.feed to result.episodes
+    }
 
-        // 1. Primary: Official mobile album tracks API (reliable, zero web WAF!)
-        val mobileTracks = runCatching {
+    suspend fun albumTracksPage(
+        albumId: String,
+        page: Int = 1,
+        pageSize: Int = 50,
+        isAsc: Boolean = true,
+        cookie: String? = null,
+    ): AudiobookChapterPage = withContext(Dispatchers.IO) {
+        val cleanId = albumId.removePrefix(PREFIX).trim()
+        if (cleanId.isBlank() || cleanId == "0") {
+            throw OnduneException(FailureKind.UNAVAILABLE, "无效的喜马拉雅专辑编号")
+        }
+
+        // 1. Primary: Official mobile album tracks API (reliable, zero web WAF, supports isAsc & totalCount!)
+        val mobilePage = runCatching {
             val root = getJson(
-                "https://mobile.ximalaya.com/mobile/v1/album/track?albumId=$cleanId&isAsc=true&pageId=$page&pageSize=$pageSize&device=android",
+                "https://mobile.ximalaya.com/mobile/v1/album/track?albumId=$cleanId&isAsc=$isAsc&pageId=$page&pageSize=$pageSize&device=android",
                 cookie = cookie,
                 mobileUa = true,
             )
-            val list = root["data"]?.asXmObj()?.get("list")?.asXmArr().orEmpty()
+            val dataObj = root["data"]?.asXmObj()
+            val list = dataObj?.get("list")?.asXmArr().orEmpty()
+            val totalCount = (dataObj?.xmLong("totalCount") ?: list.size.toLong()).toInt().coerceAtLeast(list.size)
+            val maxPageId = (dataObj?.xmLong("maxPageId") ?: page.toLong()).toInt()
             val firstObj = list.firstOrNull()?.asXmObj()
-            val albumTitle = firstObj?.xmStr("albumTitle")?.ifBlank { "喜马拉雅专辑" } ?: "喜马拉雅专辑"
+            val albumTitle = firstObj?.xmStr("albumTitle")?.ifBlank { "喜马拉雅有声书" } ?: "喜马拉雅有声书"
             val albumCover = firstObj?.xmStr("coverLarge")?.toXmHttps() ?: firstObj?.xmStr("coverMiddle")?.toXmHttps()
             val anchorName = firstObj?.xmStr("nickname").orEmpty()
             val songs = list.mapNotNull { elem ->
@@ -318,26 +345,35 @@ class XimalayaApi(http: OkHttpClient) {
                     episodes = songs,
                     updatedAtMs = System.currentTimeMillis(),
                 )
-                feed to songs
+                AudiobookChapterPage(
+                    feed = feed,
+                    episodes = songs,
+                    totalCount = totalCount,
+                    page = page,
+                    hasMore = page < maxPageId || (maxPageId <= 0 && songs.size >= pageSize),
+                )
             } else null
         }.getOrNull()
-        if (mobileTracks != null) return@withContext mobileTracks
+        if (mobilePage != null) return@withContext mobilePage
 
         // 2. Fallback: Web revision tracks API
         val meta = runCatching {
             getJson("https://www.ximalaya.com/revision/album/v1/simple?albumId=$cleanId", cookie = cookie)["data"]?.asXmObj()
         }.getOrNull()
         val albumInfo = meta?.get("albumPageMainInfo")?.asXmObj()
-        val albumTitle = albumInfo?.xmStr("albumTitle")?.ifBlank { "喜马拉雅专辑" } ?: "喜马拉雅专辑"
+        val albumTitle = albumInfo?.xmStr("albumTitle")?.ifBlank { "喜马拉雅有声书" } ?: "喜马拉雅有声书"
         val albumCover = albumInfo?.xmStr("cover")?.toXmHttps()
         val albumIntro = PodcastRssApi.stripHtml(albumInfo?.xmStr("richIntro").orEmpty())
         val anchorName = meta?.get("anchorInfo")?.asXmObj()?.xmStr("anchorName").orEmpty()
 
+        val sortParam = if (isAsc) 0 else 1
         val tracksRoot = getJson(
-            "https://www.ximalaya.com/revision/album/v1/getTracksList?albumId=$cleanId&pageNum=$page&pageSize=$pageSize",
+            "https://www.ximalaya.com/revision/album/v1/getTracksList?albumId=$cleanId&pageNum=$page&pageSize=$pageSize&sort=$sortParam",
             cookie = cookie,
         )
-        val trackArr = tracksRoot["data"]?.asXmObj()?.get("tracks")?.asXmArr().orEmpty()
+        val dataObj = tracksRoot["data"]?.asXmObj()
+        val totalCount = (dataObj?.xmLong("trackTotalCount") ?: 0L).toInt()
+        val trackArr = dataObj?.get("tracks")?.asXmArr().orEmpty()
         val songs = trackArr.mapNotNull { elem ->
             val t = elem.asXmObj() ?: return@mapNotNull null
             val tid = t.xmStr("trackId").ifBlank { return@mapNotNull null }
@@ -364,6 +400,9 @@ class XimalayaApi(http: OkHttpClient) {
                 feedId = "$PREFIX$cleanId",
             )
         }
+        if (songs.isEmpty()) {
+            throw OnduneException(FailureKind.UNAVAILABLE, "该有声书暂无可播放章节，可能已下架或需登录查看")
+        }
         val feed = PodcastFeed(
             id = "$PREFIX$cleanId",
             title = albumTitle,
@@ -376,29 +415,57 @@ class XimalayaApi(http: OkHttpClient) {
             episodes = songs,
             updatedAtMs = System.currentTimeMillis(),
         )
-        feed to songs
+        AudiobookChapterPage(
+            feed = feed,
+            episodes = songs,
+            totalCount = totalCount.coerceAtLeast(songs.size),
+            page = page,
+            hasMore = page * pageSize < totalCount || songs.size >= pageSize,
+        )
     }
 
     suspend fun resolveTrackUrl(trackId: String, cookie: String?): SimpleStreamGrant = withContext(Dispatchers.IO) {
-        val cleanId = trackId.removePrefix(PREFIX)
+        val cleanId = trackId.removePrefix(PREFIX).trim()
         val headers = buildMap {
-            put("Referer", "https://www.ximalaya.com/")
+            put("Referer", "https://www.ximalaya.com/sound/$cleanId")
             put("User-Agent", WEB_UA)
             if (!cookie.isNullOrBlank()) put("Cookie", cookie)
         }
-        // 1. Official web play v1 endpoint
-        val webSrc = runCatching {
-            val root = getJson("https://www.ximalaya.com/revision/play/v1/audio?id=$cleanId&ptype=1", cookie = cookie)
-            root["data"]?.asXmObj()?.xmStr("src")?.toXmHttps()
+
+        // 1. Primary (Live-Verified 2026): www.ximalaya.com mobile-playpage track/v3/baseInfo + AES-128-ECB decrypt
+        val decryptedSrc = runCatching {
+            val root = getJson(
+                "https://www.ximalaya.com/mobile-playpage/track/v3/baseInfo/${System.currentTimeMillis()}?device=web&trackId=$cleanId&trackQualityLevel=1",
+                cookie = cookie,
+            )
+            val trackInfo = root["trackInfo"]?.asXmObj() ?: return@runCatching null
+            val list = trackInfo["playUrlList"]?.asXmArr().orEmpty()
+            val priority = listOf("128KMP3", "M4A_64", "MP3_64", "M4A_24", "MP3_32")
+            val candidates = list.mapNotNull { elem ->
+                val obj = elem.asXmObj() ?: return@mapNotNull null
+                val type = obj.xmStr("type")
+                val encUrl = obj.xmStr("url")
+                val fileSize = obj.xmLong("fileSize") ?: 0L
+                val decoded = decryptPlayUrl(encUrl) ?: return@mapNotNull null
+                Triple(type, fileSize, decoded)
+            }.sortedWith(
+                compareBy<Triple<String, Long, String>> { (type, _, _) ->
+                    val idx = priority.indexOf(type)
+                    if (idx >= 0) idx else 99
+                }.thenByDescending { it.second }
+            )
+            candidates.firstOrNull()?.third
         }.getOrNull()
-        if (!webSrc.isNullOrBlank()) {
-            return@withContext SimpleStreamGrant(url = webSrc, headers = headers)
+        if (!decryptedSrc.isNullOrBlank()) {
+            return@withContext SimpleStreamGrant(url = decryptedSrc, headers = headers)
         }
-        // 2. Official mobile playpage baseInfo endpoint
+
+        // 2. Fallback: legacy mobile baseInfo direct fields
         val mobSrc = runCatching {
             val root = getJson(
                 "https://mobile.ximalaya.com/mobile-playpage/track/v3/baseInfo/${System.currentTimeMillis()}?device=android&trackId=$cleanId",
                 cookie = cookie,
+                mobileUa = true,
             )
             val trackInfo = root["trackInfo"]?.asXmObj()
             trackInfo?.xmStr("playUrl64")?.toXmHttps()
@@ -409,8 +476,69 @@ class XimalayaApi(http: OkHttpClient) {
         if (!mobSrc.isNullOrBlank()) {
             return@withContext SimpleStreamGrant(url = mobSrc, headers = headers)
         }
-        val hint = if (cookie.isNullOrBlank()) "该喜马拉雅音频需要登录喜马拉雅账号或为会员专享内容" else "当前喜马拉雅账号暂无该付费/VIP 章节的收听权限"
+
+        val hint = if (cookie.isNullOrBlank()) {
+            "该喜马拉雅章节需要登录喜马拉雅账号或为 VIP 专享内容"
+        } else {
+            "当前喜马拉雅账号暂无该付费/VIP 章节的收听权限"
+        }
         throw OnduneException(FailureKind.FORBIDDEN, hint)
+    }
+
+    /**
+     * Fetches word/sentence-timestamped AI transcript for a Ximalaya audiobook chapter if available.
+     */
+    suspend fun fetchTrackTranscript(trackId: String, cookie: String?): List<TranscriptSegment> = withContext(Dispatchers.IO) {
+        val cleanId = trackId.removePrefix(PREFIX).trim()
+        if (cleanId.isBlank()) return@withContext emptyList()
+        runCatching {
+            val tabsRoot = getJson(
+                "https://mobile.ximalaya.com/mobile-playpage/playpage/tabs/$cleanId/${System.currentTimeMillis()}?device=android",
+                cookie = cookie,
+                mobileUa = true,
+            )
+            val tabList = tabsRoot["data"]?.asXmObj()?.get("tabList")?.asXmArr().orEmpty()
+            val textUrl = tabList.firstNotNullOfOrNull { elem ->
+                elem.asXmObj()?.get("tabExtra")?.asXmObj()?.xmStr("textUrl")?.toXmHttps()
+            } ?: return@runCatching emptyList()
+
+            val req = Request.Builder()
+                .url(textUrl)
+                .header("User-Agent", MOBILE_UA)
+                .get()
+                .build()
+            val raw = client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching emptyList()
+                resp.body?.string().orEmpty().trim()
+            }
+            if (raw.isBlank()) return@runCatching emptyList()
+            val arr = json.parseToJsonElement(raw).jsonArray
+            arr.mapNotNull { elem ->
+                val o = elem.asXmObj() ?: return@mapNotNull null
+                val text = o.xmStr("text").trim()
+                if (text.isBlank()) return@mapNotNull null
+                val start = o.xmLong("start") ?: 0L
+                val end = o.xmLong("end") ?: (start + 4000L)
+                TranscriptSegment(text = text, startMs = start, endMs = end)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    internal fun decryptPlayUrl(encrypted: String): String? {
+        val trimmed = encrypted.trim()
+        if (trimmed.isBlank()) return null
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        return runCatching {
+            val standardB64 = trimmed.replace('-', '+').replace('_', '/').let { s ->
+                val rem = s.length % 4
+                if (rem == 0) s else s + "=".repeat(4 - rem)
+            }
+            val cipherBytes = Base64.getDecoder().decode(standardB64)
+            val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(PLAY_URL_AES_KEY, "AES"))
+            val decoded = String(cipher.doFinal(cipherBytes), Charsets.UTF_8).trim()
+            decoded.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        }.getOrNull()
     }
 
     private fun getJson(url: String, cookie: String? = null, mobileUa: Boolean = false): JsonObject {
@@ -436,6 +564,10 @@ class XimalayaApi(http: OkHttpClient) {
 
     companion object {
         const val PREFIX = "xm_"
+        private val PLAY_URL_AES_KEY = byteArrayOf(
+            0xaa.toByte(), 0xad.toByte(), 0x3e, 0x4f, 0xd5.toByte(), 0x40, 0xb0.toByte(), 0xf7.toByte(),
+            0x9d.toByte(), 0xca.toByte(), 0x95.toByte(), 0x60, 0x6e, 0x72, 0xbf.toByte(), 0x93.toByte(),
+        )
         private const val WEB_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val MOBILE_UA =

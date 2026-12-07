@@ -114,9 +114,12 @@ import app.ondune.music.core.model.Song
 import app.ondune.music.ui.graphics.AnimatedEqualizerBars
 import app.ondune.music.ui.graphics.ArtworkAtmosphere
 import app.ondune.music.ui.graphics.FluidAuroraBackground
+import app.ondune.music.ui.graphics.LiquidGlassButton
+import app.ondune.music.ui.graphics.LiquidGlassRangeSlider
 import app.ondune.music.ui.graphics.OnduneArtwork
 import app.ondune.music.ui.graphics.OnduneWaveformSlider
 import app.ondune.music.ui.state.LyricsUiState
+import app.ondune.music.ui.state.TranscriptUiState
 import app.ondune.music.ui.theme.LyricAlignMode
 import app.ondune.music.ui.theme.LyricFontScale
 import app.ondune.music.ui.theme.MotionQuality
@@ -155,6 +158,7 @@ fun FullPlayerOverlay(
     lyricFontScale: LyricFontScale,
     motionQuality: MotionQuality,
     lyricsState: LyricsUiState,
+    transcriptState: TranscriptUiState = TranscriptUiState(),
     lyricOffsetMs: Long,
     showTranslation: Boolean,
     showRomanization: Boolean,
@@ -491,6 +495,7 @@ fun FullPlayerOverlay(
                                     if (song.contentKind != ContentKind.MUSIC) {
                                         ShowNotesAndChaptersView(
                                             song = song,
+                                            transcriptState = transcriptState,
                                             positionMsFlow = positionMsFlow,
                                             onSeekTo = onSeekTo,
                                         )
@@ -575,6 +580,7 @@ private fun PortraitVinylStage(
     isLiked: Boolean,
     atmosphere: ArtworkAtmosphere,
     lyricsState: LyricsUiState,
+    transcriptState: TranscriptUiState = TranscriptUiState(),
     lyricOffsetMs: Long,
     richMotion: Boolean,
     audioEnergy: Float = 0f,
@@ -716,6 +722,7 @@ private fun LandscapeVinylStudioStage(
     isLiked: Boolean,
     atmosphere: ArtworkAtmosphere,
     lyricsState: LyricsUiState,
+    transcriptState: TranscriptUiState = TranscriptUiState(),
     lyricOffsetMs: Long,
     showTranslation: Boolean,
     showRomanization: Boolean,
@@ -1033,22 +1040,18 @@ private fun BorderlessTransportDeck(
             .fillMaxWidth()
             .padding(horizontal = if (compact) 18.dp else 26.dp, vertical = if (compact) 6.dp else 10.dp),
     ) {
-        OnduneWaveformSlider(
+        LiquidGlassRangeSlider(
             value = progress,
-            isPlaying = playback.isPlaying,
-            isBuffering = playback.isBuffering,
             activeColor = Color.White,
-            onScrubPreview = { frac ->
-                if (frac != null) {
-                    scrubbing = true
-                    scrubFraction = frac
-                } else {
-                    scrubbing = false
-                }
+            trackColor = Color.White.copy(alpha = 0.22f),
+            onValueChange = { frac ->
+                scrubbing = true
+                scrubFraction = frac
             },
-            onSeekCommit = { frac ->
+            onValueChangeFinished = {
+                val committed = scrubFraction
                 scrubbing = false
-                onSeekTo((frac * durationMs).toLong())
+                onSeekTo((committed * durationMs).toLong())
             },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -1440,12 +1443,108 @@ private fun parseShowNoteChapters(notes: String): List<ChapterMarker> {
 @Composable
 private fun ShowNotesAndChaptersView(
     song: Song,
+    transcriptState: TranscriptUiState,
     positionMsFlow: StateFlow<Long>,
     onSeekTo: (Long) -> Unit,
 ) {
     val positionMs by positionMsFlow.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     val chapters = remember(song.mid, song.showNotes) { parseShowNoteChapters(song.showNotes) }
+    val segments = transcriptState.segments
+    var fontScaleIdx by remember { mutableIntStateOf(1) } // 0=14sp, 1=16sp, 2=19sp
+    val fontSizes = listOf(14.sp, 16.sp, 19.sp)
+    val lineHeights = listOf(22.sp, 26.sp, 30.sp)
+
+    if (transcriptState.loading) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                Text("正在加载 AI 同步文稿…", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f))
+            }
+        }
+        return
+    }
+
+    if (segments.isNotEmpty()) {
+        val listState = rememberLazyListState()
+        val activeIndex = remember(positionMs, segments) {
+            segments.indexOfLast { positionMs >= it.startMs }.coerceAtLeast(0)
+        }
+        LaunchedEffect(activeIndex) {
+            runCatching { listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0)) }
+        }
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "AI 原文同步阅读 · 点击任意段落跳转",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.68f),
+                )
+                LiquidGlassButton(
+                    onClick = { fontScaleIdx = (fontScaleIdx + 1) % fontSizes.size },
+                    height = 30.dp,
+                    darkGlass = true,
+                ) {
+                    Text(
+                        text = when (fontScaleIdx) {
+                            0 -> "字号 · 小"
+                            2 -> "字号 · 大"
+                            else -> "字号 · 中"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                    )
+                }
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                itemsIndexed(segments, key = { idx, seg -> "${seg.startMs}_$idx" }) { idx, seg ->
+                    val active = idx == activeIndex
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White.copy(alpha = if (active) 0.14f else 0.03f))
+                            .applePressable(pressedScale = 0.98f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSeekTo(seg.startMs)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = formatDurationMs(seg.startMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (active) Color(0xFFF97316) else Color.White.copy(alpha = 0.42f),
+                            )
+                            Text(
+                                text = seg.text,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = fontSizes[fontScaleIdx],
+                                    lineHeight = lineHeights[fontScaleIdx],
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = Color.White.copy(alpha = if (active) 0.98f else 0.66f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -1504,7 +1603,7 @@ private fun ShowNotesAndChaptersView(
                 color = Color.White.copy(alpha = 0.92f),
             )
             Text(
-                text = song.showNotes.ifBlank { "暂无节目简介，可在下方工具栏开启跳过静音、3.0x 倍速或播完本集自动停止。" },
+                text = song.showNotes.ifBlank { "本集暂无 AI 文稿或节目简介，可在下方音效/定时面板开启跳过静音、3.0x 倍速或按集定时停止。" },
                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
                 color = Color.White.copy(alpha = 0.78f),
             )

@@ -73,12 +73,21 @@ internal class CatalogRepositories @Inject constructor(
         if (LocalPlaylistStore.isLocalPlaylistId(id)) {
             return localPlaylists.songsOf(id).slice(page, pageSize)
         }
+        if (XimalayaApi.isXimalayaId(id)) {
+            val remotePage = runCatching {
+                ximalayaApi.albumTracksPage(id, page, pageSize, isAsc = true, cookie = multiAccount.currentXimalayaCookie())
+            }.getOrNull()
+            if (remotePage != null) {
+                return Page(remotePage.episodes, if (remotePage.hasMore) page + 1 else null)
+            }
+            podcastStore.findById(id)?.let { cached ->
+                if (cached.episodes.isNotEmpty()) return cached.episodes.slice(page, pageSize)
+            }
+            val pageData = ximalayaApi.albumTracksPage(id, page, pageSize, isAsc = true, cookie = multiAccount.currentXimalayaCookie())
+            return Page(pageData.episodes, if (pageData.hasMore) page + 1 else null)
+        }
         podcastStore.findById(id)?.let { feed ->
             return feed.episodes.slice(page, pageSize)
-        }
-        if (XimalayaApi.isXimalayaId(id)) {
-            val (_, songs) = ximalayaApi.albumTracks(id, page, pageSize, multiAccount.currentXimalayaCookie())
-            return Page(songs, if (songs.size >= pageSize) page + 1 else null)
         }
         if (NetEaseApi.isNetEaseId(id)) {
             val neId = NetEaseApi.parseId(id) ?: fail(FailureKind.INVALID_RESPONSE, "无效的网易云歌单 ID")

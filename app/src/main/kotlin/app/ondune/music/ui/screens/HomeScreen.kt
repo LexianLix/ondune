@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import app.ondune.music.ui.graphics.LiquidGlassCircleButton
 import app.ondune.music.ui.graphics.LiquidGlassSurface
+import app.ondune.music.ui.graphics.LiquidGlassTabs
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -134,11 +135,12 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val podcastFeeds by viewModel.podcastFeeds.collectAsStateWithLifecycle()
+    val audiobookProgress by viewModel.audiobookProgress.collectAsStateWithLifecycle()
     val palette = OnduneColors.current
     val scope = rememberCoroutineScope()
     val refreshSpin = remember { Animatable(0f) }
     var themeBtnCenter by remember { mutableStateOf(Offset.Zero) }
-    var activeChannel by remember { mutableStateOf(0) } // 0 = 音乐, 1 = 播客, 2 = 听书
+    val activeChannel = state.activeChannel // 0 = 音乐, 1 = 播客, 2 = 听书 (persisted in ViewModel!)
     val dayOfMonth = remember { Calendar.getInstance().get(Calendar.DAY_OF_MONTH).toString() }
     val timeGreeting = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
@@ -178,7 +180,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // Ultra-Clean Editorial Header: Typographic Channel Switcher (音乐 / 播客 / 听书) + Only 2 Action Orbs (唱片架 / 搜索)
+            // Liquid Glass 2.0 Uniform 40dp Header: Traveling Lens GlassTabs (音乐 / 播客 / 听书) + 2 Action Orbs
             item("home_header") {
                 Row(
                     modifier = Modifier
@@ -186,37 +188,23 @@ fun HomeScreen(
                         .statusBarsPadding()
                         .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        listOf("音乐", "播客", "听书").forEachIndexed { idx, label ->
-                            val active = activeChannel == idx
-                            Text(
-                                text = label,
-                                style = if (active) {
-                                    MaterialTheme.typography.headlineLarge.copy(
-                                        fontSize = 27.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                    )
-                                } else {
-                                    MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                },
-                                color = if (active) palette.textPrimary else palette.textTertiary,
-                                modifier = Modifier
-                                    .applePressable(pressedScale = 0.94f) { activeChannel = idx }
-                                    .padding(vertical = 2.dp),
-                            )
-                        }
-                    }
+                    LiquidGlassTabs(
+                        tabs = listOf("音乐", "播客", "听书"),
+                        selectedIndex = activeChannel,
+                        onSelect = viewModel::selectChannel,
+                        height = 40.dp,
+                        accentColor = when (activeChannel) {
+                            1 -> Color(0xFFA855F7)
+                            2 -> Color(0xFFF97316)
+                            else -> palette.accent
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         LiquidGlassCircleButton(
@@ -262,7 +250,7 @@ fun HomeScreen(
                         onSongMore = onSongMore,
                         onOpenFeed = { feed ->
                             onOpenCollection(
-                                CollectionKind.PLAYLIST,
+                                CollectionKind.PODCAST,
                                 feed.id,
                                 feed.title,
                                 feed.author.ifBlank { "${feed.episodes.size} 集" },
@@ -279,27 +267,28 @@ fun HomeScreen(
                     AudiobookChannelSection(
                         state = state,
                         feeds = podcastFeeds,
-                        onEnsureHotLoaded = { viewModel.loadXimalayaHotIfNeeded(force = true) },
+                        progressMap = audiobookProgress,
+                        onEnsureHotLoaded = { viewModel.loadXimalayaHotIfNeeded(force = false) },
+                        onSelectGenre = viewModel::selectXimalayaGenre,
                         onSearchXimalaya = { q -> viewModel.searchXimalaya(q, onMessage) },
-                        onOpenOrSubscribeAlbum = { item ->
-                            viewModel.subscribeXimalayaAlbum(item.feedUrl) { msg, feed ->
-                                onMessage(msg)
-                                if (feed != null) {
-                                    onOpenCollection(
-                                        CollectionKind.PLAYLIST,
-                                        feed.id,
-                                        feed.title,
-                                        feed.author.ifBlank { "${feed.episodes.size} 集" },
-                                        feed.coverUrl,
-                                        false,
-                                        false,
-                                    )
-                                }
-                            }
+                        onOpenAlbumPreview = { item ->
+                            val normId = if (item.id.startsWith("xm_")) item.id else "xm_${item.feedUrl}"
+                            onOpenCollection(
+                                CollectionKind.AUDIOBOOK,
+                                normId,
+                                item.title,
+                                item.author,
+                                item.coverUrl,
+                                false,
+                                false,
+                            )
+                        },
+                        onToggleBookshelf = { item ->
+                            viewModel.toggleBookshelfItem(item, onMessage)
                         },
                         onOpenFeed = { feed ->
                             onOpenCollection(
-                                CollectionKind.PLAYLIST,
+                                CollectionKind.AUDIOBOOK,
                                 feed.id,
                                 feed.title,
                                 feed.author.ifBlank { "${feed.episodes.size} 集" },

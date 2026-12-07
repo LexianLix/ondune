@@ -54,6 +54,7 @@ interface MultiPlatformRepository {
     val subsonicState: StateFlow<AuthState>
     val localPlaylists: StateFlow<List<LocalPlaylist>>
     val podcastFeeds: StateFlow<List<PodcastFeed>>
+    val audiobookProgress: StateFlow<Map<String, AudiobookProgress>>
     val localAudioSongs: StateFlow<List<Song>>
     val localScanning: StateFlow<Boolean>
 
@@ -95,6 +96,21 @@ interface MultiPlatformRepository {
     suspend fun hotXimalayaAudiobooks(): List<PodcastDirectoryItem>
     suspend fun ximalayaUserSubscriptions(): List<PodcastDirectoryItem>
     suspend fun subscribeXimalayaAlbum(albumId: String): PodcastFeed
+    suspend fun fetchXimalayaAlbumPage(albumId: String, page: Int = 1, pageSize: Int = 50, isAsc: Boolean = true): AudiobookChapterPage
+    suspend fun toggleXimalayaBookshelf(feed: PodcastFeed): Boolean
+    fun isInBookshelf(feedId: String): Boolean
+    suspend fun fetchXimalayaTranscript(trackId: String): List<TranscriptSegment>
+    suspend fun recordAudiobookProgress(
+        feedId: String,
+        bookTitle: String,
+        coverUrl: String?,
+        trackMid: String,
+        trackTitle: String,
+        episodeIndex: Int,
+        positionMs: Long,
+        durationMs: Long,
+    )
+    suspend fun setAudiobookSkip(feedId: String, introSec: Int, outroSec: Int)
 }
 
 interface LibraryRepository {

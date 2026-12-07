@@ -84,6 +84,7 @@ internal class MediaPlayer @Inject constructor(
     private var quality = AudioQuality.STANDARD_128
     private var deadline: Long? = null
     private var sleepEndOfTrack = false
+    private var sleepEpisodesRemaining = 0
     private var skipSilenceEnabled = false
     private var crossfadeSeconds = dspPrefs.getInt("crossfade_sec", 0).coerceIn(0, 8)
     private var headphoneAutoResume = dspPrefs.getBoolean("headphone_auto_resume", false)
@@ -464,14 +465,26 @@ internal class MediaPlayer @Inject constructor(
 
     override suspend fun setSleepTimer(durationMs: Long?) = onMain {
         require(durationMs == null || durationMs in 1L..86_400_000L)
-        if (durationMs != null) sleepEndOfTrack = false
+        if (durationMs != null) {
+            sleepEndOfTrack = false
+            sleepEpisodesRemaining = 0
+        }
         deadline = durationMs?.let { SystemClock.elapsedRealtime() + it }
         publish()
     }
 
     override suspend fun setSleepEndOfTrack(enabled: Boolean) = onMain {
         sleepEndOfTrack = enabled
+        sleepEpisodesRemaining = if (enabled) 1 else 0
         if (enabled) deadline = null
+        publish()
+    }
+
+    override suspend fun setSleepAfterEpisodes(count: Int) = onMain {
+        val safe = count.coerceIn(0, 10)
+        sleepEpisodesRemaining = safe
+        sleepEndOfTrack = safe == 1
+        if (safe > 0) deadline = null
         publish()
     }
 
@@ -486,9 +499,13 @@ internal class MediaPlayer @Inject constructor(
         if (oldPosition.mediaItem?.mediaId != newPosition.mediaItem?.mediaId) {
             val previous = oldPosition.mediaItem?.song()
             if (previous != null) save(previous, if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) 0 else oldPosition.positionMs)
-            if (sleepEndOfTrack && reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
-                sleepEndOfTrack = false
-                engine.pause()
+            if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && (sleepEpisodesRemaining > 0 || sleepEndOfTrack)) {
+                val left = if (sleepEpisodesRemaining > 0) sleepEpisodesRemaining - 1 else 0
+                sleepEpisodesRemaining = left
+                sleepEndOfTrack = left == 1
+                if (left <= 0) {
+                    engine.pause()
+                }
                 publish()
             }
         }
@@ -546,7 +563,7 @@ internal class MediaPlayer @Inject constructor(
                 else -> RepeatMode.OFF
             },
             engine.shuffleModeEnabled, quality, engine.playbackParameters.speed, skipSilenceEnabled, remaining(),
-            sleepEndOfTrack, requestedPreset, error,
+            sleepEndOfTrack, sleepEpisodesRemaining, requestedPreset, error,
             activeFallbackSource = currentSong?.mid?.let { fallbackSourceByMid[it] },
             crossfadeSeconds = crossfadeSeconds,
             headphoneAutoResume = headphoneAutoResume,

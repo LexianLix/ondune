@@ -16,6 +16,7 @@ import android.graphics.RectF
 import android.widget.RemoteViews
 import app.ondune.music.R
 import app.ondune.music.core.data.AppScope
+import app.ondune.music.core.model.ContentKind
 import app.ondune.music.core.model.PlaybackState
 import app.ondune.music.core.player.PlayerController
 import coil3.SingletonImageLoader
@@ -46,7 +47,7 @@ class OnduneWidgetProvider : AppWidgetProvider() {
     @Inject lateinit var updater: OnduneWidgetUpdater
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        updater.pushUpdate(player.state.value)
+        updater.pushUpdate(player.state.value, player.positionMs.value)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -71,17 +72,30 @@ class OnduneWidgetUpdater @Inject constructor(
 ) {
     private var lastCoverUrl: String? = null
     private var cachedRoundedCover: Bitmap? = null
+    private var cachedBackdropAura: Bitmap? = null
+    private var lastProgressPushAtMs: Long = 0L
 
     init {
         appScope.launch {
             player.state
                 .map { Triple(it.song?.mid, it.isPlaying, it.song?.coverUrl) }
                 .distinctUntilChanged()
-                .collect { pushUpdate(player.state.value) }
+                .collect { pushUpdate(player.state.value, player.positionMs.value) }
+        }
+        appScope.launch {
+            player.positionMs.collect { pos ->
+                val state = player.state.value
+                if (!state.isPlaying || state.song == null) return@collect
+                val now = System.currentTimeMillis()
+                if (now - lastProgressPushAtMs >= 5000L) {
+                    lastProgressPushAtMs = now
+                    pushUpdate(state, pos)
+                }
+            }
         }
     }
 
-    fun pushUpdate(state: PlaybackState) {
+    fun pushUpdate(state: PlaybackState, positionMs: Long = state.positionMs) {
         val manager = AppWidgetManager.getInstance(context)
         val ids = manager.getAppWidgetIds(ComponentName(context, OnduneWidgetProvider::class.java))
         if (ids.isEmpty()) return
@@ -91,24 +105,45 @@ class OnduneWidgetUpdater @Inject constructor(
             val coverUrl = song?.coverUrl
             if (coverUrl != lastCoverUrl) {
                 lastCoverUrl = coverUrl
-                cachedRoundedCover = coverUrl?.takeIf { it.isNotBlank() }?.let { loadRoundedBitmap(it) }
+                val bitmaps = coverUrl?.takeIf { it.isNotBlank() }?.let { loadCoverAndAura(it) }
+                cachedRoundedCover = bitmaps?.first
+                cachedBackdropAura = bitmaps?.second
             }
 
             val views = RemoteViews(context.packageName, R.layout.widget_ondune_4x2)
+            val badgeText = when {
+                song == null -> "Ondune · 音潋"
+                song.contentKind == ContentKind.AUDIOBOOK -> "喜马拉雅有声书 · ${state.speed}x"
+                song.contentKind == ContentKind.PODCAST -> "播客 · ${state.speed}x"
+                state.isPlaying -> "正在播放 · ${song.source.label}"
+                else -> "已暂停 · ${song.source.label}"
+            }
+            views.setTextViewText(R.id.widget_badge, badgeText)
             views.setTextViewText(R.id.widget_title, song?.title ?: "Ondune · 音潋")
             views.setTextViewText(
                 R.id.widget_artist,
                 song?.artists?.joinToString(" / ") { it.name }?.ifBlank { "轻点打开开始播放" } ?: "轻点打开开始播放",
             )
+            val dur = state.durationMs.coerceAtLeast(1L)
+            val prog = if (song != null) ((positionMs.toDouble() / dur.toDouble()) * 1000.0).toInt().coerceIn(0, 1000) else 0
+            views.setProgressBar(R.id.widget_progress, 1000, prog, false)
             views.setImageViewResource(
                 R.id.widget_play_pause,
                 if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
             )
+
             val rounded = cachedRoundedCover
             if (rounded != null && !rounded.isRecycled) {
                 views.setImageViewBitmap(R.id.widget_cover, rounded)
             } else {
                 views.setImageViewResource(R.id.widget_cover, R.mipmap.ic_launcher_aurora)
+            }
+
+            val aura = cachedBackdropAura
+            if (aura != null && !aura.isRecycled) {
+                views.setImageViewBitmap(R.id.widget_backdrop, aura)
+            } else {
+                views.setImageViewBitmap(R.id.widget_backdrop, null)
             }
 
             // Launch app on cover/container tap
@@ -136,18 +171,34 @@ class OnduneWidgetUpdater @Inject constructor(
         )
     }
 
-    private suspend fun loadRoundedBitmap(url: String): Bitmap? = runCatching {
+    private suspend fun loadCoverAndAura(url: String): Pair<Bitmap, Bitmap>? = runCatching {
         val loader = SingletonImageLoader.get(context)
-        val req = ImageRequest.Builder(context).data(url).size(220).allowHardware(false).build()
+        val req = ImageRequest.Builder(context).data(url).size(240).allowHardware(false).build()
         val src = (loader.execute(req) as? SuccessResult)?.image?.toBitmap() ?: return null
         val size = minOf(src.width, src.height)
-        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(out)
+
+        // 1. Rounded Album Cover
+        val rounded = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(rounded)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         val rect = Rect(0, 0, size, size)
-        c.drawRoundRect(RectF(rect), size * 0.18f, size * 0.18f, p)
+        c.drawRoundRect(RectF(rect), size * 0.20f, size * 0.20f, p)
         p.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
         c.drawBitmap(src, null, rect, p)
-        out
+
+        // 2. Ultra-soft Liquid Aurora Backdrop (downsample to 16x10 then bilinear upscale for smooth Gaussian-like wash!)
+        val tiny = Bitmap.createScaledBitmap(src, 14, 10, true)
+        val soft = Bitmap.createScaledBitmap(tiny, 320, 180, true)
+        tiny.recycle()
+        val aura = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
+        val ac = Canvas(aura)
+        val ap = Paint(Paint.ANTI_ALIAS_FLAG)
+        val aRect = RectF(0f, 0f, 320f, 180f)
+        ac.drawRoundRect(aRect, 42f, 42f, ap)
+        ap.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        ac.drawBitmap(soft, 0f, 0f, ap)
+        soft.recycle()
+
+        rounded to aura
     }.getOrNull()
 }

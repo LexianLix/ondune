@@ -26,20 +26,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.SolidColor
+import app.ondune.music.ui.graphics.LiquidGlassButton
 import app.ondune.music.ui.graphics.LiquidGlassCircleButton
 import app.ondune.music.ui.graphics.LiquidGlassSurface
+import app.ondune.music.ui.theme.formatDurationMs
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -104,6 +111,7 @@ fun CollectionDetailScreen(
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayOrExpand: (List<Song>, Int, Boolean) -> Unit,
+    onResumeAt: (List<Song>, Int, Long) -> Unit = { list, idx, _ -> onPlayOrExpand(list, idx, false) },
     onSongMore: (Song, Boolean, (() -> Unit)?) -> Unit,
     onOpenDownloads: () -> Unit,
     onMessage: (String) -> Unit,
@@ -117,6 +125,7 @@ fun CollectionDetailScreen(
     val context = LocalContext.current
     var filterQuery by remember { mutableStateOf("") }
     var sortMode by remember { mutableIntStateOf(0) } // 0=默认, 1=歌名, 2=歌手
+    var showSkipDialog by remember { mutableStateOf(false) }
     val sortLabels = listOf("默认", "按歌名", "按歌手")
 
     val displayedSongs = remember(state.songs, filterQuery, sortMode) {
@@ -190,52 +199,166 @@ fun CollectionDetailScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.height(6.dp))
+                        val unit = if (state.isLongForm) "集" else "首"
+                        val totalDisplay = if (state.isLongForm && state.totalEpisodeCount > 0) state.totalEpisodeCount else state.songs.size
+                        val sourceText = state.sourceLabel.ifBlank { "QQ 音乐" }
                         Text(
-                            text = if (state.songs.isNotEmpty()) "QQ 音乐 · ${state.songs.size} 首" else "QQ 音乐",
+                            text = if (totalDisplay > 0) "$sourceText · 共 $totalDisplay $unit" else sourceText,
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textSecondary,
                         )
 
                         Spacer(Modifier.height(18.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            LiquidGlassCircleButton(
-                                onClick = { if (displayedSongs.isNotEmpty()) onPlayOrExpand(displayedSongs, 0, true) },
-                                size = 48.dp,
-                            ) {
-                                Icon(Icons.Rounded.Shuffle, contentDescription = "随机播放", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
+                        if (state.isLongForm) {
+                            val resume = state.resumeProgress
+                            val resumeIdx = remember(displayedSongs, resume) {
+                                if (resume == null) -1 else displayedSongs.indexOfFirst { it.mid == resume.trackMid }
                             }
-
                             Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
-                                    .clip(RoundedCornerShape(25.dp))
-                                    .background(palette.primaryButtonBg)
-                                    .applePressable(pressedScale = 0.96f, enabled = displayedSongs.isNotEmpty()) {
-                                        onPlayOrExpand(displayedSongs, 0, false)
-                                    },
-                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = palette.primaryButtonFg, modifier = Modifier.size(24.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "播放全部",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = palette.primaryButtonFg,
-                                )
+                                LiquidGlassCircleButton(
+                                    onClick = viewModel::toggleChapterOrder,
+                                    size = 48.dp,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SwapVert,
+                                        contentDescription = if (state.isAsc) "正序" else "倒序",
+                                        tint = palette.textPrimary,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .background(Color(0xFFF97316))
+                                        .applePressable(pressedScale = 0.96f, enabled = displayedSongs.isNotEmpty()) {
+                                            if (resume != null && resumeIdx >= 0) {
+                                                onResumeAt(displayedSongs, resumeIdx, resume.positionMs)
+                                            } else {
+                                                onPlayOrExpand(displayedSongs, 0, false)
+                                            }
+                                        },
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (resume != null && resumeIdx >= 0) {
+                                            "续听 · ${formatDurationMs(resume.positionMs)}"
+                                        } else {
+                                            "开始收听"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                    )
+                                }
+
+                                LiquidGlassCircleButton(
+                                    onClick = { viewModel.toggleBookshelf(onMessage) },
+                                    size = 48.dp,
+                                    accentTint = if (state.inBookshelf) Color(0xFFF97316) else null,
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.inBookshelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                        contentDescription = if (state.inBookshelf) "已在书架" else "加入书架",
+                                        tint = if (state.inBookshelf) Color(0xFFF97316) else palette.textPrimary,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
                             }
 
-                            LiquidGlassCircleButton(
-                                onClick = onOpenDownloads,
-                                size = 48.dp,
+                            // Quick Audiobook Toolbar: Bookshelf status + Order + Intro/Outro Skip
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Rounded.Download, contentDescription = "缓存管理", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
+                                LiquidGlassButton(
+                                    onClick = { viewModel.toggleBookshelf(onMessage) },
+                                    height = 36.dp,
+                                    tinted = if (state.inBookshelf) Color(0xFFF97316) else null,
+                                ) {
+                                    Text(
+                                        text = if (state.inBookshelf) "已在书架" else "+ 加入书架",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (state.inBookshelf) Color(0xFFF97316) else palette.textPrimary,
+                                    )
+                                }
+                                LiquidGlassButton(
+                                    onClick = viewModel::toggleChapterOrder,
+                                    height = 36.dp,
+                                ) {
+                                    Text(
+                                        text = if (state.isAsc) "正序" else "倒序",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.textPrimary,
+                                    )
+                                }
+                                val introSec = state.resumeProgress?.skipIntroSec ?: 0
+                                val outroSec = state.resumeProgress?.skipOutroSec ?: 0
+                                LiquidGlassButton(
+                                    onClick = { showSkipDialog = true },
+                                    height = 36.dp,
+                                    tinted = if (introSec > 0 || outroSec > 0) palette.accent else null,
+                                ) {
+                                    Icon(Icons.Rounded.FastForward, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(15.dp))
+                                    Text(
+                                        text = if (introSec > 0 || outroSec > 0) "跳过 ${introSec}s/${outroSec}s" else "跳过片头尾",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.textPrimary,
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                LiquidGlassCircleButton(
+                                    onClick = { if (displayedSongs.isNotEmpty()) onPlayOrExpand(displayedSongs, 0, true) },
+                                    size = 48.dp,
+                                ) {
+                                    Icon(Icons.Rounded.Shuffle, contentDescription = "随机播放", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .background(palette.primaryButtonBg)
+                                        .applePressable(pressedScale = 0.96f, enabled = displayedSongs.isNotEmpty()) {
+                                            onPlayOrExpand(displayedSongs, 0, false)
+                                        },
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = palette.primaryButtonFg, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "播放全部",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = palette.primaryButtonFg,
+                                    )
+                                }
+
+                                LiquidGlassCircleButton(
+                                    onClick = onOpenDownloads,
+                                    size = 48.dp,
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = "缓存管理", tint = palette.textPrimary, modifier = Modifier.size(21.dp))
+                                }
                             }
                         }
 
@@ -249,6 +372,35 @@ fun CollectionDetailScreen(
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+
+                        // Chapter Range Jump Pills (1-50 / 51-100 / ...) for multi-page audiobooks
+                        if (state.isLongForm && state.totalEpisodeCount > state.chapterPageSize) {
+                            val totalPages = ((state.totalEpisodeCount + state.chapterPageSize - 1) / state.chapterPageSize).coerceIn(1, 60)
+                            Spacer(Modifier.height(14.dp))
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items((1..totalPages).toList(), key = { it }) { pageNum ->
+                                    val startNum = (pageNum - 1) * state.chapterPageSize + 1
+                                    val endNum = (pageNum * state.chapterPageSize).coerceAtMost(state.totalEpisodeCount)
+                                    val active = state.currentChapterPage == pageNum
+                                    LiquidGlassButton(
+                                        onClick = { viewModel.loadAudiobookPage(pageNum) },
+                                        height = 34.dp,
+                                        tinted = if (active) Color(0xFFF97316) else null,
+                                    ) {
+                                        Text(
+                                            text = "$startNum-$endNum",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            ),
+                                            color = if (active) Color(0xFFF97316) else palette.textPrimary,
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         // Liquid Glass In-Playlist Search & Sort Bar
@@ -276,7 +428,12 @@ fun CollectionDetailScreen(
                                         Spacer(Modifier.width(8.dp))
                                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                             if (filterQuery.isEmpty()) {
-                                                Text("在列表内搜索歌曲或歌手…", style = MaterialTheme.typography.bodySmall, color = palette.textTertiary, maxLines = 1)
+                                                Text(
+                                                    if (state.isLongForm) "在当前页搜索章节名…" else "在列表内搜索歌曲或歌手…",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = palette.textTertiary,
+                                                    maxLines = 1,
+                                                )
                                             }
                                             BasicTextField(
                                                 value = filterQuery,
@@ -343,19 +500,39 @@ fun CollectionDetailScreen(
                 displayedSongs.isEmpty() -> {
                     item {
                         Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                            Text(if (filterQuery.isNotBlank()) "未找到匹配「$filterQuery」的歌曲" else "列表暂无歌曲", color = palette.textSecondary)
+                            Text(
+                                if (filterQuery.isNotBlank()) "未找到匹配「$filterQuery」的内容"
+                                else if (state.isLongForm) "该有声书暂无可播放章节"
+                                else "列表暂无歌曲",
+                                color = palette.textSecondary,
+                            )
                         }
                     }
                 }
                 else -> {
                     itemsIndexed(displayedSongs, key = { idx, s -> "${s.mid}_$idx" }) { idx, song ->
+                        val chapterNum = if (state.isLongForm) {
+                            val offset = (state.currentChapterPage - 1) * state.chapterPageSize
+                            if (state.isAsc) offset + idx + 1
+                            else (state.totalEpisodeCount - offset - idx).coerceAtLeast(1)
+                        } else if (kind == CollectionKind.ALBUM || kind == CollectionKind.CHART) {
+                            idx + 1
+                        } else null
                         SongListRow(
                             song = song,
                             isCurrent = song.mid == currentSongMid,
                             isPlaying = isPlaying,
-                            trackNumber = if (kind == CollectionKind.ALBUM || kind == CollectionKind.CHART) idx + 1 else null,
-                            showCover = kind != CollectionKind.ALBUM,
-                            onClick = { onPlayOrExpand(displayedSongs, idx, false) },
+                            trackNumber = chapterNum,
+                            showCover = kind != CollectionKind.ALBUM && !state.isLongForm,
+                            showSourceBadge = !state.isLongForm,
+                            onClick = {
+                                val resume = state.resumeProgress
+                                if (state.isLongForm && resume != null && resume.trackMid == song.mid && resume.positionMs > 3000L) {
+                                    onResumeAt(displayedSongs, idx, resume.positionMs)
+                                } else {
+                                    onPlayOrExpand(displayedSongs, idx, false)
+                                }
+                            },
                             onMoreClick = {
                                 val removeCallback: (() -> Unit)? = if (kind == CollectionKind.PLAYLIST && state.isOwned) {
                                     { viewModel.removeSongFromOwnedPlaylist(song, onMessage) }
@@ -403,7 +580,24 @@ fun CollectionDetailScreen(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(21.dp))
             }
 
-            if (kind == CollectionKind.PLAYLIST && !state.isOwned) {
+            if (state.isLongForm) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(if (state.inBookshelf) Color(0xFFE66510) else Color.Black.copy(alpha = 0.36f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                        .applePressable(pressedScale = 0.88f) { viewModel.toggleBookshelf(onMessage) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (state.inBookshelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        contentDescription = if (state.inBookshelf) "已在书架" else "加入书架",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else if (kind == CollectionKind.PLAYLIST && !state.isOwned && !id.startsWith("ne_") && !id.startsWith("kg_") && !id.startsWith("kw_") && !id.startsWith("local_") && !id.startsWith("sub_")) {
                 Box(
                     modifier = Modifier
                         .size(42.dp)
@@ -421,6 +615,65 @@ fun CollectionDetailScreen(
                     )
                 }
             }
+        }
+
+        if (showSkipDialog) {
+            val initIntro = state.resumeProgress?.skipIntroSec ?: 0
+            val initOutro = state.resumeProgress?.skipOutroSec ?: 0
+            var introSec by remember(showSkipDialog) { mutableIntStateOf(initIntro) }
+            var outroSec by remember(showSkipDialog) { mutableIntStateOf(initOutro) }
+            val presets = listOf(0, 10, 15, 25, 45)
+            AlertDialog(
+                onDismissRequest = { showSkipDialog = false },
+                containerColor = palette.surface,
+                title = { Text("跳过片头与片尾", color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("自动跳过每集开头的广告/片头曲，并在片尾倒计时自动切入下一集。", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("跳过片头：${introSec} 秒", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                presets.forEach { sec ->
+                                    LiquidGlassButton(
+                                        onClick = { introSec = sec },
+                                        height = 34.dp,
+                                        tinted = if (introSec == sec) Color(0xFFF97316) else null,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("${sec}s", style = MaterialTheme.typography.labelSmall, color = if (introSec == sec) Color(0xFFF97316) else palette.textPrimary)
+                                    }
+                                }
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("跳过片尾：${outroSec} 秒", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                presets.forEach { sec ->
+                                    LiquidGlassButton(
+                                        onClick = { outroSec = sec },
+                                        height = 34.dp,
+                                        tinted = if (outroSec == sec) Color(0xFFF97316) else null,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("${sec}s", style = MaterialTheme.typography.labelSmall, color = if (outroSec == sec) Color(0xFFF97316) else palette.textPrimary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.updateBookSkip(introSec, outroSec, onMessage)
+                            showSkipDialog = false
+                        },
+                    ) { Text("保存", color = Color(0xFFF97316), fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSkipDialog = false }) { Text("取消") }
+                },
+            )
         }
     }
 }

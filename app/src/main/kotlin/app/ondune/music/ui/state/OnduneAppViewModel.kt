@@ -11,14 +11,17 @@ import app.ondune.music.core.data.MultiPlatformRepository
 import app.ondune.music.core.data.SettingsRepository
 import app.ondune.music.core.data.SongDetailRepository
 import app.ondune.music.core.model.AudioQuality
+import app.ondune.music.core.model.AudioSource
 import app.ondune.music.core.model.AuthState
 import app.ondune.music.core.model.Comment
+import app.ondune.music.core.model.ContentKind
 import app.ondune.music.core.model.LyricData
 import app.ondune.music.core.model.MockDataMode
 import app.ondune.music.core.model.PlaybackState
 import app.ondune.music.core.model.Playlist
 import app.ondune.music.core.model.RepeatMode
 import app.ondune.music.core.model.Song
+import app.ondune.music.core.model.TranscriptSegment
 import app.ondune.music.core.model.UserSettings
 import app.ondune.music.core.player.DspTelemetry
 import app.ondune.music.core.player.EqualizerPreset
@@ -63,6 +66,12 @@ data class LyricsUiState(
     val loading: Boolean = false,
     val data: LyricData? = null,
     val error: String? = null,
+)
+
+data class TranscriptUiState(
+    val songMid: String? = null,
+    val loading: Boolean = false,
+    val segments: List<TranscriptSegment> = emptyList(),
 )
 
 data class CommentsUiState(
@@ -124,6 +133,13 @@ class OnduneAppViewModel @Inject constructor(
     private val _lyricsState = MutableStateFlow(LyricsUiState())
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
 
+    private val _transcriptState = MutableStateFlow(TranscriptUiState())
+    val transcriptState: StateFlow<TranscriptUiState> = _transcriptState.asStateFlow()
+
+    private var lastIntroSkippedMid: String? = null
+    private var lastOutroSkippedMid: String? = null
+    private var lastSavedProgressAtMs: Long = 0L
+
     private val _commentsState = MutableStateFlow(CommentsUiState())
     val commentsState: StateFlow<CommentsUiState> = _commentsState.asStateFlow()
 
@@ -150,10 +166,58 @@ class OnduneAppViewModel @Inject constructor(
                 .collect { song ->
                     if (song == null) {
                         _lyricsState.value = LyricsUiState()
+                        _transcriptState.value = TranscriptUiState()
+                    } else if (song.contentKind != ContentKind.MUSIC) {
+                        _lyricsState.value = LyricsUiState(songMid = song.mid)
+                        loadAudiobookTranscript(song)
                     } else {
+                        _transcriptState.value = TranscriptUiState()
                         loadLyrics(song)
                     }
                 }
+        }
+        // Audiobook/Podcast automatic resume progress tracker + intro/outro skipper
+        viewModelScope.launch {
+            positionMs.collect { posMs ->
+                val pb = playbackState.value
+                val song = pb.song ?: return@collect
+                if (song.contentKind == ContentKind.MUSIC) return@collect
+                val feedId = song.feedId?.takeIf { it.isNotBlank() } ?: song.album?.mid?.takeIf { it.isNotBlank() } ?: return@collect
+                val durMs = pb.durationMs.coerceAtLeast(song.durationMs)
+                val cfg = multiPlatformRepository.audiobookProgress.value[feedId]
+
+                // 1. Auto skip intro once per episode start
+                val introMs = (cfg?.skipIntroSec ?: 0) * 1000L
+                if (pb.isPlaying && introMs > 0L && posMs in 200L until introMs && lastIntroSkippedMid != song.mid && (durMs == 0L || durMs > introMs + 10_000L)) {
+                    lastIntroSkippedMid = song.mid
+                    runCatching { player.seekTo(introMs) }
+                }
+
+                // 2. Auto skip outro near chapter end
+                val outroMs = (cfg?.skipOutroSec ?: 0) * 1000L
+                if (pb.isPlaying && outroMs > 0L && durMs > introMs + outroMs + 15_000L && posMs >= durMs - outroMs && lastOutroSkippedMid != song.mid) {
+                    lastOutroSkippedMid = song.mid
+                    if (pb.queueIndex in 0 until pb.queue.lastIndex) {
+                        runCatching { player.skipNext() }
+                    }
+                }
+
+                // 3. Persist resume checkpoint every 4s while playing
+                val now = System.currentTimeMillis()
+                if (posMs > 1500L && now - lastSavedProgressAtMs >= 4000L) {
+                    lastSavedProgressAtMs = now
+                    multiPlatformRepository.recordAudiobookProgress(
+                        feedId = feedId,
+                        bookTitle = song.album?.title.orEmpty().ifBlank { song.subtitle },
+                        coverUrl = song.album?.coverUrl ?: song.coverUrl,
+                        trackMid = song.mid,
+                        trackTitle = song.title,
+                        episodeIndex = pb.queueIndex.coerceAtLeast(0),
+                        positionMs = posMs,
+                        durationMs = durMs,
+                    )
+                }
+            }
         }
         viewModelScope.launch {
             useMockData.collect {
@@ -267,8 +331,25 @@ class OnduneAppViewModel @Inject constructor(
         }
     }
 
+    private fun loadAudiobookTranscript(song: Song) {
+        if (song.source != AudioSource.XIMALAYA && !song.mid.startsWith("xm_")) {
+            _transcriptState.value = TranscriptUiState(songMid = song.mid)
+            return
+        }
+        viewModelScope.launch {
+            _transcriptState.value = TranscriptUiState(songMid = song.mid, loading = true)
+            val segs = runCatching { multiPlatformRepository.fetchXimalayaTranscript(song.mid) }
+                .getOrDefault(emptyList())
+            if (_transcriptState.value.songMid == song.mid) {
+                _transcriptState.value = TranscriptUiState(songMid = song.mid, loading = false, segments = segs)
+            }
+        }
+    }
+
     fun playQueue(songs: List<Song>, startIndex: Int = 0, shuffleFirst: Boolean = false) {
         if (songs.isEmpty()) return
+        lastIntroSkippedMid = null
+        lastOutroSkippedMid = null
         viewModelScope.launch {
             runCatching {
                 if (shuffleFirst) {
@@ -277,6 +358,22 @@ class OnduneAppViewModel @Inject constructor(
                     player.playQueue(shuffled, startIndex = 0, resume = true)
                 } else {
                     player.playQueue(songs, startIndex = startIndex.coerceIn(0, songs.lastIndex), resume = true)
+                }
+            }.onFailure { emitMessage(it.toFriendlyMessage()) }
+        }
+    }
+
+    fun playQueueAndSeek(songs: List<Song>, startIndex: Int, seekMs: Long) {
+        if (songs.isEmpty()) return
+        val safeIdx = startIndex.coerceIn(0, songs.lastIndex)
+        lastIntroSkippedMid = songs[safeIdx].mid // Don't re-trigger intro skip when resuming mid-chapter
+        lastOutroSkippedMid = null
+        viewModelScope.launch {
+            runCatching {
+                player.playQueue(songs, startIndex = safeIdx, resume = true)
+                if (seekMs > 1500L) {
+                    delay(450L)
+                    player.seekTo(seekMs)
                 }
             }.onFailure { emitMessage(it.toFriendlyMessage()) }
         }
@@ -313,6 +410,18 @@ class OnduneAppViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { player.setSleepEndOfTrack(enabled) }
                 .onSuccess { emitMessage(if (enabled) "将在本集/本首播完后自动停止" else "已取消播完停止") }
+        }
+    }
+
+    fun setSleepAfterEpisodes(count: Int) {
+        viewModelScope.launch {
+            runCatching { player.setSleepAfterEpisodes(count) }
+                .onSuccess {
+                    emitMessage(
+                        if (count <= 0) "已取消按集定时停止"
+                        else "将在播完接下来 $count 集后自动停止"
+                    )
+                }
         }
     }
 

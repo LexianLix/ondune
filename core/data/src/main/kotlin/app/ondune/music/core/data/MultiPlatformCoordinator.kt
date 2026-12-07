@@ -2,6 +2,8 @@ package app.ondune.music.core.data
 
 import app.ondune.music.core.model.Album
 import app.ondune.music.core.model.AudioSource
+import app.ondune.music.core.model.AudiobookChapterPage
+import app.ondune.music.core.model.AudiobookProgress
 import app.ondune.music.core.model.AuthState
 import app.ondune.music.core.model.FailureKind
 import app.ondune.music.core.model.LocalPlaylist
@@ -11,6 +13,7 @@ import app.ondune.music.core.model.Playlist
 import app.ondune.music.core.model.PodcastDirectoryItem
 import app.ondune.music.core.model.PodcastFeed
 import app.ondune.music.core.model.Song
+import app.ondune.music.core.model.TranscriptSegment
 import app.ondune.music.core.model.UserProfile
 import app.ondune.music.core.network.NetEaseApi
 import app.ondune.music.core.network.PodcastRssApi
@@ -30,6 +33,7 @@ internal class MultiPlatformCoordinator @Inject constructor(
     private val localStore: LocalPlaylistStore,
     private val localAudioScanner: LocalAudioScanner,
     private val podcastStore: PodcastSubscriptionStore,
+    private val progressStore: AudiobookProgressStore,
     private val shareLinkParser: ShareLinkParser,
     private val netEaseApi: NetEaseApi,
     private val podcastRssApi: PodcastRssApi,
@@ -45,6 +49,7 @@ internal class MultiPlatformCoordinator @Inject constructor(
     override val subsonicState: StateFlow<AuthState> = hub.subsonicState
     override val localPlaylists: StateFlow<List<LocalPlaylist>> = localStore.playlists
     override val podcastFeeds: StateFlow<List<PodcastFeed>> = podcastStore.feeds
+    override val audiobookProgress: StateFlow<Map<String, AudiobookProgress>> = progressStore.progress
     override val localAudioSongs: StateFlow<List<Song>> = localAudioScanner.songs
     override val localScanning: StateFlow<Boolean> = localAudioScanner.scanning
 
@@ -197,7 +202,62 @@ internal class MultiPlatformCoordinator @Inject constructor(
         ximalayaApi.userSubscriptions(hub.currentXimalayaCookie())
 
     override suspend fun subscribeXimalayaAlbum(albumId: String): PodcastFeed {
-        val (feed, _) = ximalayaApi.albumTracks(albumId, 1, 60, hub.currentXimalayaCookie())
-        return podcastStore.upsert(feed)
+        val page = ximalayaApi.albumTracksPage(albumId, 1, 50, isAsc = true, cookie = hub.currentXimalayaCookie())
+        return podcastStore.upsert(page.feed)
+    }
+
+    override suspend fun fetchXimalayaAlbumPage(
+        albumId: String,
+        page: Int,
+        pageSize: Int,
+        isAsc: Boolean,
+    ): AudiobookChapterPage = ximalayaApi.albumTracksPage(
+        albumId = albumId,
+        page = page,
+        pageSize = pageSize,
+        isAsc = isAsc,
+        cookie = hub.currentXimalayaCookie(),
+    )
+
+    override suspend fun toggleXimalayaBookshelf(feed: PodcastFeed): Boolean {
+        val exists = podcastStore.findById(feed.id) != null
+        return if (exists) {
+            podcastStore.remove(feed.id)
+            false
+        } else {
+            podcastStore.upsert(feed)
+            true
+        }
+    }
+
+    override fun isInBookshelf(feedId: String): Boolean = podcastStore.findById(feedId) != null
+
+    override suspend fun fetchXimalayaTranscript(trackId: String): List<TranscriptSegment> =
+        ximalayaApi.fetchTrackTranscript(trackId, hub.currentXimalayaCookie())
+
+    override suspend fun recordAudiobookProgress(
+        feedId: String,
+        bookTitle: String,
+        coverUrl: String?,
+        trackMid: String,
+        trackTitle: String,
+        episodeIndex: Int,
+        positionMs: Long,
+        durationMs: Long,
+    ) {
+        progressStore.recordPlayback(
+            feedId = feedId,
+            bookTitle = bookTitle,
+            coverUrl = coverUrl,
+            trackMid = trackMid,
+            trackTitle = trackTitle,
+            episodeIndex = episodeIndex,
+            positionMs = positionMs,
+            durationMs = durationMs,
+        )
+    }
+
+    override suspend fun setAudiobookSkip(feedId: String, introSec: Int, outroSec: Int) {
+        progressStore.setSkip(feedId, introSec, outroSec)
     }
 }

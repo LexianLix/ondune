@@ -431,6 +431,7 @@ fun AudioFxSheet(
     onSelectAudioReactiveMode: (AudioReactiveMode) -> Unit = {},
     onToggleSkipSilence: (Boolean) -> Unit = {},
     onToggleSleepEndOfTrack: (Boolean) -> Unit = {},
+    onSelectSleepEpisodes: (Int) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val palette = OnduneColors.current
@@ -781,11 +782,13 @@ fun AudioFxSheet(
                 }
             }
 
-            // Sleep Timer
+            // Sleep Timer (Minutes + Episode Count for Audiobooks/Podcasts)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val remain = playback.sleepRemainingMs
+                val epsLeft = playback.sleepEpisodesRemaining
                 Text(
                     text = when {
+                        epsLeft > 0 -> "睡眠定时（播完接下来 $epsLeft 集后停止）"
                         playback.sleepEndOfTrack -> "睡眠定时（本集/本首播完后停止）"
                         remain != null -> "睡眠定时（剩余 ${formatDurationMs(remain)}）"
                         else -> "睡眠定时"
@@ -795,18 +798,21 @@ fun AudioFxSheet(
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     timerOptions.forEach { (mins, label) ->
-                        val active = (mins == null && remain == null && !playback.sleepEndOfTrack)
+                        val active = (mins == null && remain == null && !playback.sleepEndOfTrack && epsLeft <= 0)
                         SheetOptionChip(
                             label = label,
                             active = active,
                             onClick = { onSelectSleepTimer(mins?.times(60_000L)) },
                         )
                     }
-                    SheetOptionChip(
-                        label = "播完本集/本首",
-                        active = playback.sleepEndOfTrack,
-                        onClick = { onToggleSleepEndOfTrack(!playback.sleepEndOfTrack) },
-                    )
+                    listOf(1 to "播完本集", 2 to "播完 2 集", 3 to "播完 3 集").forEach { (epCount, label) ->
+                        val active = epsLeft == epCount || (epCount == 1 && playback.sleepEndOfTrack && epsLeft <= 0)
+                        SheetOptionChip(
+                            label = label,
+                            active = active,
+                            onClick = { onSelectSleepEpisodes(if (active) 0 else epCount) },
+                        )
+                    }
                 }
             }
 

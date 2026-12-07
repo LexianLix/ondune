@@ -81,6 +81,7 @@ import androidx.navigation.navArgument
 import app.ondune.music.core.model.Song
 import app.ondune.music.ui.graphics.AppAmbientMeshBackdrop
 import app.ondune.music.ui.graphics.LiquidGlassSurface
+import app.ondune.music.ui.graphics.LiquidGlassToaster
 import app.ondune.music.ui.graphics.LocalAppHazeState
 import app.ondune.music.ui.graphics.OnduneSplashOverlay
 import app.ondune.music.ui.graphics.ThemeRevealOverlay
@@ -168,6 +169,7 @@ fun OnduneApp(
     val useMockData by appViewModel.useMockData.collectAsStateWithLifecycle()
     val userSettings by appViewModel.userSettings.collectAsStateWithLifecycle()
     val lyricsState by appViewModel.lyricsState.collectAsStateWithLifecycle()
+    val transcriptState by appViewModel.transcriptState.collectAsStateWithLifecycle()
     val lyricOffsetMs by appViewModel.lyricOffsetMs.collectAsStateWithLifecycle()
     val commentsState by appViewModel.commentsState.collectAsStateWithLifecycle()
     val eqPresets by appViewModel.equalizerPresets.collectAsStateWithLifecycle()
@@ -457,6 +459,7 @@ fun OnduneApp(
                         bottomPadding = contentBottomPadding,
                         onBack = { navController.popBackStack() },
                         onPlayOrExpand = { list, idx, shuffle -> playOrExpand(list, idx, shuffle) },
+                        onResumeAt = { list, idx, seekMs -> appViewModel.playQueueAndSeek(list, idx, seekMs) },
                         onSongMore = { song, showRemove, onRemove ->
                             songSheetRequest = SongSheetRequest(song, showRemove, onRemove)
                         },
@@ -651,6 +654,7 @@ fun OnduneApp(
                 lyricFontScale = uiPrefs.lyricFontScale,
                 motionQuality = uiPrefs.motionQuality,
                 lyricsState = lyricsState,
+                transcriptState = transcriptState,
                 lyricOffsetMs = lyricOffsetMs,
                 showTranslation = uiPrefs.showTranslation,
                 showRomanization = uiPrefs.showRomanization,
@@ -720,31 +724,15 @@ fun OnduneApp(
                 )
             }
 
-            // Floating Toast Banner
-            AnimatedVisibility(
-                visible = toastText != null,
-                enter = slideInVertically { -it } + fadeIn(),
-                exit = slideOutVertically { -it } + fadeOut(),
+            // Liquid Glass 2.0 Floating Refractive Toaster (swipe up to dismiss!)
+            LiquidGlassToaster(
+                message = toastText,
+                onDismiss = { toastText = null },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .padding(top = 12.dp, start = 24.dp, end = 24.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .shadow(14.dp, RoundedCornerShape(22.dp))
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xE0161822))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(22.dp))
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
-                ) {
-                    Text(
-                        text = toastText.orEmpty(),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
-                    )
-                }
-            }
+            )
         }
 
         // Global Modal Sheets
@@ -804,6 +792,7 @@ fun OnduneApp(
                 onSelectAudioReactiveMode = appViewModel::setAudioReactiveMode,
                 onToggleSkipSilence = appViewModel::setSkipSilence,
                 onToggleSleepEndOfTrack = appViewModel::setSleepEndOfTrack,
+                onSelectSleepEpisodes = appViewModel::setSleepAfterEpisodes,
                 onDismiss = { showAudioFxSheet = false },
             )
         }

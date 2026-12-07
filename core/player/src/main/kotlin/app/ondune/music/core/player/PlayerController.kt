@@ -38,4 +38,5 @@ interface PlayerController {
     suspend fun setHeadphoneAutoResume(enabled: Boolean)
     suspend fun setSleepTimer(durationMs: Long?)
     suspend fun setSleepEndOfTrack(enabled: Boolean)
+    suspend fun setSleepAfterEpisodes(count: Int)
 }

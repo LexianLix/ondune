@@ -121,6 +121,35 @@ data class ChapterMarker(
     val title: String,
     val startMs: Long,
 )
+
+data class TranscriptSegment(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
+@Serializable
+data class AudiobookProgress(
+    val feedId: String,
+    val bookTitle: String = "",
+    val coverUrl: String? = null,
+    val trackMid: String = "",
+    val trackTitle: String = "",
+    val episodeIndex: Int = 0,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
+    val skipIntroSec: Int = 0,
+    val skipOutroSec: Int = 0,
+)
+
+data class AudiobookChapterPage(
+    val feed: PodcastFeed,
+    val episodes: List<Song>,
+    val totalCount: Int,
+    val page: Int,
+    val hasMore: Boolean,
+)
 data class UserProfile(val id: String, val name: String, val avatarUrl: String? = null)
 data class Comment(
     val id: String,

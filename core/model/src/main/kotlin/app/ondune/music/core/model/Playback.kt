@@ -29,6 +29,7 @@ data class PlaybackState(
     val skipSilence: Boolean = false,
     val sleepRemainingMs: Long? = null,
     val sleepEndOfTrack: Boolean = false,
+    val sleepEpisodesRemaining: Int = 0,
     val equalizerPreset: Int? = null,
     val error: PlaybackFailure? = null,
     val activeFallbackSource: AudioSource? = null,
