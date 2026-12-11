@@ -33,6 +33,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.layout.ContentScale
+import app.ondune.music.ui.graphics.SwipeableActionTrackRow
+import app.ondune.music.ui.graphics.VoiceMatrixIndicator
+import app.ondune.music.ui.graphics.liquidLensRefract
 import app.ondune.music.ui.graphics.LiquidGlassCircleButton
 import app.ondune.music.ui.graphics.LiquidGlassSurface
 import app.ondune.music.ui.graphics.LiquidGlassTabs
@@ -155,8 +161,19 @@ fun HomeScreen(
     val quickPickColWidth = (screenWidthDp - 64).coerceIn(268, 340).dp
     val signedIn = authState as? AuthState.SignedIn
 
-    val ambientAccent by animateColorAsState(atmosphere.accent, tween(900), label = "homeAmb2")
+    // 3-Channel Spatial Color World: Music (Cover Aurora) / Podcast (Deep Violet) / Audiobook (Warm Amber Lamp)
+    val channelTargetAccent = when (activeChannel) {
+        1 -> Color(0xFFA855F7)
+        2 -> Color(0xFFF59E0B)
+        else -> atmosphere.accent
+    }
+    val ambientAccent by animateColorAsState(channelTargetAccent, tween(700), label = "homeAmb2")
     val listState = rememberLazyListState()
+    val heroScrollPx by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 600f
+        }
+    }
 
     val shouldLoadMore by remember(state.discoveryNextPage, state.loadingMoreDiscovery, state.loading) {
         derivedStateOf {
@@ -169,17 +186,54 @@ fun HomeScreen(
         if (shouldLoadMore) viewModel.loadMoreDiscovery()
     }
 
-    PullToRefreshBox(
-        isRefreshing = state.refreshing,
-        onRefresh = { viewModel.load(isRefresh = true) },
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        LazyColumn(
-            state = listState,
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Global 3-Channel Spatial Color Wash (smoothly shifts atmosphere when switching 音乐/播客/听书)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            ambientAccent.copy(alpha = if (palette.isDark) 0.24f else 0.14f),
+                            ambientAccent.copy(alpha = if (palette.isDark) 0.08f else 0.04f),
+                            Color.Transparent,
+                        )
+                    )
+                ),
+        )
+
+        PullToRefreshBox(
+            isRefreshing = state.refreshing,
+            onRefresh = { viewModel.load(isRefresh = true) },
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = bottomPadding),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                if (state.refreshing) {
+                    item("voice_matrix_refresh") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            VoiceMatrixIndicator(color = ambientAccent, size = 20.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "正在同步声场…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textSecondary,
+                            )
+                        }
+                    }
+                }
             // Liquid Glass 2.0 Uniform 40dp Header: Traveling Lens GlassTabs (音乐 / 播客 / 听书) + 2 Action Orbs
             item("home_header") {
                 Row(
@@ -326,6 +380,42 @@ fun HomeScreen(
                 val radarOrFallback = (feed.radar + feed.daily + feed.newSongs)
                     .distinctBy { it.mid }
                     .take(18)
+
+                // Full-Bleed Editorial Magazine Hero Carousel (Parallax Stretch + AGSL Liquid Glass Overlay)
+                item("home_editorial_hero_stage") {
+                    EditorialHomeHeroCarousel(
+                        timeGreeting = timeGreeting,
+                        dayOfMonth = dayOfMonth,
+                        dailySongs = dailyOrNew,
+                        featuredPlaylists = feed.featured,
+                        radarSongs = radarOrFallback,
+                        scrollPx = heroScrollPx,
+                        accentColor = ambientAccent,
+                        onPlaySongs = { list, idx -> onPlayOrExpand(list, idx) },
+                        onOpenDaily = {
+                            onOpenCollection(
+                                if (feed.daily.isNotEmpty()) CollectionKind.DAILY else CollectionKind.NEW_SONGS,
+                                if (feed.daily.isNotEmpty()) "daily" else "new_songs",
+                                "每日推荐",
+                                "",
+                                dailyOrNew.firstOrNull()?.coverUrl,
+                                false,
+                                false,
+                            )
+                        },
+                        onOpenPlaylist = { pl ->
+                            onOpenCollection(
+                                CollectionKind.PLAYLIST,
+                                pl.id,
+                                pl.title,
+                                pl.description,
+                                pl.coverUrl,
+                                false,
+                                false,
+                            )
+                        },
+                    )
+                }
 
                 // Clean 2-Card Editorial Hero: 每日推荐 + 猜你喜欢 (zero duplicate shortcut strips!)
                 item("home_hero_cards") {
@@ -649,10 +739,9 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (state.loadingMoreDiscovery) {
-                                    CircularProgressIndicator(
+                                    VoiceMatrixIndicator(
                                         color = palette.accent,
-                                        strokeWidth = 2.2.dp,
-                                        modifier = Modifier.size(22.dp),
+                                        size = 24.dp,
                                     )
                                 } else {
                                     TextButton(onClick = { viewModel.loadMoreDiscovery() }) {
@@ -662,6 +751,233 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+        }
+    }
+}
+
+private data class EditorialHeroSlide(
+    val kicker: String,
+    val title: String,
+    val subtitle: String,
+    val coverUrl: String?,
+    val tint: Color,
+    val onPrimaryPlay: () -> Unit,
+    val onOpen: () -> Unit,
+)
+
+/**
+ * Editorial Magazine Hero Carousel for HomeScreen:
+ * Full-bleed cover spotlight + AGSL bottom liquid glass overlay + scroll-linked parallax + quick play.
+ */
+@Composable
+private fun EditorialHomeHeroCarousel(
+    timeGreeting: String,
+    dayOfMonth: String,
+    dailySongs: List<Song>,
+    featuredPlaylists: List<Playlist>,
+    radarSongs: List<Song>,
+    scrollPx: Float,
+    accentColor: Color,
+    onPlaySongs: (List<Song>, Int) -> Unit,
+    onOpenDaily: () -> Unit,
+    onOpenPlaylist: (Playlist) -> Unit,
+) {
+    val slides = remember(timeGreeting, dayOfMonth, dailySongs, featuredPlaylists, radarSongs, accentColor) {
+        buildList {
+            if (dailySongs.isNotEmpty()) {
+                add(
+                    EditorialHeroSlide(
+                        kicker = "$timeGreeting · ${dayOfMonth} 日专属声场",
+                        title = dailySongs.first().title,
+                        subtitle = "${dailySongs.first().artistLine} · 等 ${dailySongs.size} 首每日精选",
+                        coverUrl = dailySongs.first().coverUrl,
+                        tint = accentColor,
+                        onPrimaryPlay = { onPlaySongs(dailySongs, 0) },
+                        onOpen = onOpenDaily,
+                    )
+                )
+            }
+            featuredPlaylists.firstOrNull()?.let { pl ->
+                add(
+                    EditorialHeroSlide(
+                        kicker = "EDITOR'S PICK · 甄选歌单",
+                        title = pl.title,
+                        subtitle = pl.description.ifBlank { "编辑精选沉浸歌单" },
+                        coverUrl = pl.coverUrl,
+                        tint = Color(0xFF8B5CF6),
+                        onPrimaryPlay = { onOpenPlaylist(pl) },
+                        onOpen = { onOpenPlaylist(pl) },
+                    )
+                )
+            }
+            if (radarSongs.size >= 2) {
+                val pick = radarSongs[1]
+                add(
+                    EditorialHeroSlide(
+                        kicker = "RADAR · 私人雷达发现",
+                        title = pick.title,
+                        subtitle = "${pick.artistLine} · 猜你会喜欢的旋律",
+                        coverUrl = pick.coverUrl,
+                        tint = Color(0xFF0EA5E9),
+                        onPrimaryPlay = { onPlaySongs(radarSongs, 1) },
+                        onOpen = { onPlaySongs(radarSongs, 1) },
+                    )
+                )
+            }
+        }
+    }
+    if (slides.isEmpty()) return
+
+    val pagerState = rememberPagerState(pageCount = { slides.size })
+    val shape = RoundedCornerShape(30.dp)
+    val parallaxScale = (1f + (1f - (scrollPx / 420f).coerceIn(0f, 1f)) * 0.03f)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            pageSpacing = 14.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(224.dp),
+        ) { page ->
+            val slide = slides[page]
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .shadow(18.dp, shape, ambientColor = slide.tint.copy(alpha = 0.35f))
+                    .clip(shape)
+                    .background(Color(0xFF0E1017))
+                    .applePressable(pressedScale = 0.97f, onClick = slide.onOpen),
+            ) {
+                OnduneArtwork(
+                    url = slide.coverUrl,
+                    contentDescription = slide.title,
+                    shape = shape,
+                    borderWidth = 0.dp,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = parallaxScale
+                            scaleY = parallaxScale
+                            translationY = scrollPx * 0.14f
+                        },
+                )
+                // Atmospheric bottom vignette for high-contrast editorial typography
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.14f),
+                                0.45f to Color.Black.copy(alpha = 0.22f),
+                                1.0f to Color(0xE80A0C12),
+                            )
+                        )
+                        .border(
+                            width = 0.9.dp,
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.48f),
+                                    slide.tint.copy(alpha = 0.28f),
+                                    Color.White.copy(alpha = 0.16f),
+                                )
+                            ),
+                            shape = shape,
+                        ),
+                )
+
+                // Top-left frosted editorial kicker pill
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(14.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.Black.copy(alpha = 0.38f))
+                        .border(0.7.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = slide.kicker,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.5.sp,
+                        ),
+                        color = Color.White.copy(alpha = 0.94f),
+                    )
+                }
+
+                // Bottom frosted glass bar with title + instant circular play pill
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(14.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = slide.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = slide.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.76f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .applePressable(pressedScale = 0.88f, onClick = slide.onPrimaryPlay),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "立即播放",
+                            tint = Color(0xFF101218),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Minimal pill page indicator dots
+        if (slides.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(slides.size) { idx ->
+                    val active = pagerState.currentPage == idx
+                    Box(
+                        modifier = Modifier
+                            .width(if (active) 20.dp else 6.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(if (active) accentColor else accentColor.copy(alpha = 0.24f)),
+                    )
                 }
             }
         }

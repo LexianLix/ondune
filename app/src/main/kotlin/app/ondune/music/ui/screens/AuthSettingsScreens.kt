@@ -72,6 +72,8 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.ui.graphics.vector.ImageVector
+import app.ondune.music.ui.graphics.HoldToConfirmButton
+import app.ondune.music.ui.graphics.LiquidOpticsToggle
 import app.ondune.music.ui.graphics.LiquidGlassCircleButton
 import app.ondune.music.ui.graphics.LiquidGlassSurface
 import androidx.compose.material3.Button
@@ -1311,14 +1313,14 @@ private fun GenericPlatformAccountCard(
                         )
                     }
                 }
-                Button(
-                    onClick = onSignOut,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF453A)),
-                    shape = RoundedCornerShape(14.dp),
+                HoldToConfirmButton(
+                    label = "长按退出 $platformName 登录",
+                    holdingLabel = "继续按住以断开 $platformName…",
+                    confirmedLabel = "已安全退出",
+                    onConfirmed = onSignOut,
+                    dangerColor = Color(0xFFFF453A),
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("退出 ${platformName} 登录", color = Color.White)
-                }
+                )
             }
         }
     } else {
@@ -1587,10 +1589,10 @@ fun SettingsScreen(
                         title = "记住播放进度",
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(
+                    LiquidOpticsToggle(
                         checked = userSettings.rememberPlayback,
                         onCheckedChange = onSetRememberPlayback,
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                        accentColor = palette.accent,
                     )
                 }
 
@@ -1609,10 +1611,10 @@ fun SettingsScreen(
                         title = "智能响度均衡",
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(
+                    LiquidOpticsToggle(
                         checked = dspTelemetry.loudnessLeveling,
                         onCheckedChange = onToggleLoudnessLeveling,
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                        accentColor = palette.accent,
                     )
                 }
             }
@@ -1632,7 +1634,7 @@ fun SettingsScreen(
                         title = "开启桌面悬浮歌词",
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(
+                    LiquidOpticsToggle(
                         checked = uiPrefs.desktopLyricsEnabled && hasOverlayPermission,
                         onCheckedChange = { enable ->
                             if (enable && !Settings.canDrawOverlays(context)) {
@@ -1649,7 +1651,7 @@ fun SettingsScreen(
                                 onSetDesktopLyricsEnabled(enable)
                             }
                         },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                        accentColor = palette.accent,
                     )
                 }
 
@@ -1685,10 +1687,10 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("锁定防误触", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
-                        Switch(
+                        LiquidOpticsToggle(
                             checked = uiPrefs.desktopLyricsLocked,
                             onCheckedChange = onSetDesktopLyricsLocked,
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                            accentColor = palette.accent,
                         )
                     }
                 }

@@ -113,11 +113,22 @@ import app.ondune.music.core.model.RepeatMode
 import app.ondune.music.core.model.Song
 import app.ondune.music.ui.graphics.AnimatedEqualizerBars
 import app.ondune.music.ui.graphics.ArtworkAtmosphere
+import app.ondune.music.ui.graphics.DynamicStatusIsland
 import app.ondune.music.ui.graphics.FluidAuroraBackground
 import app.ondune.music.ui.graphics.LiquidGlassButton
 import app.ondune.music.ui.graphics.LiquidGlassRangeSlider
+import app.ondune.music.ui.graphics.OdometerText
 import app.ondune.music.ui.graphics.OnduneArtwork
+import app.ondune.music.ui.graphics.OnduneWaveformLensSlider
 import app.ondune.music.ui.graphics.OnduneWaveformSlider
+import app.ondune.music.ui.graphics.VoiceMatrixIndicator
+import app.ondune.music.ui.graphics.liquidLensRefract
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.draw.shadow
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Image
 import app.ondune.music.ui.state.LyricsUiState
 import app.ondune.music.ui.state.TranscriptUiState
 import app.ondune.music.ui.theme.LyricAlignMode
@@ -415,6 +426,7 @@ fun FullPlayerOverlay(
                                     isLiked = isLiked,
                                     atmosphere = atmosphere,
                                     lyricsState = lyricsState,
+                                    transcriptState = transcriptState,
                                     lyricOffsetMs = lyricOffsetMs,
                                     richMotion = motionQuality == MotionQuality.RICH,
                                     audioEnergy = reactiveEnergy,
@@ -599,31 +611,98 @@ private fun PortraitVinylStage(
     onOpenCommentsSheet: () -> Unit,
     onOpenMoreSheet: () -> Unit,
 ) {
+    var coverShowcaseMode by remember { mutableStateOf(false) }
+    val islandMessage = when {
+        transcriptState.loading -> "正在同步 AI 原文文稿…"
+        playback.sleepEpisodesRemaining > 0 -> "睡眠定时 · 播完 ${playback.sleepEpisodesRemaining} 集后停止"
+        playback.sleepRemainingMs != null -> "睡眠定时 · 剩余 ${formatDurationMs(playback.sleepRemainingMs ?: 0L)}"
+        playback.activeFallbackSource != null -> "智能换源 · ${playback.activeFallbackSource?.badge}"
+        else -> null
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(top = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.weight(0.35f))
+        // ScreenBench Dynamic Island / AI Thought Pill for live source/AI/sleep feedback
+        DynamicStatusIsland(
+            text = islandMessage,
+            accentColor = atmosphere.accent,
+            isThinking = transcriptState.loading,
+            icon = if (playback.sleepRemainingMs != null || playback.sleepEpisodesRemaining > 0) Icons.Rounded.Bedtime else Icons.Rounded.AutoAwesome,
+            onClick = if (playback.sleepRemainingMs != null || playback.sleepEpisodesRemaining > 0) onOpenAudioFxSheet else null,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
+        )
 
-        // Edge-to-edge commanding Image-2 Liquid Vinyl & Tonearm Stage
+        Spacer(Modifier.weight(0.32f))
+
+        // Dual Visual Mode Stage: Liquid Vinyl Turntable <-> Apple Physical Floating Album Cover
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            LiquidVinylTurntableStage(
-                song = song,
-                atmosphere = atmosphere,
-                isPlaying = playback.isPlaying,
-                richMotion = richMotion,
-                audioEnergy = audioEnergy,
-                onTogglePlayPause = onTogglePlayPause,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            AnimatedContent(
+                targetState = coverShowcaseMode,
+                transitionSpec = {
+                    (fadeIn(tween(300)) + scaleIn(spring(dampingRatio = 0.72f, stiffness = 360f), initialScale = 0.90f)) togetherWith
+                        (fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.92f))
+                },
+                label = "dualPlayerStageMorph",
+            ) { showcaseCover ->
+                if (showcaseCover) {
+                    AppleFloatingCoverStage(
+                        song = song,
+                        atmosphere = atmosphere,
+                        isPlaying = playback.isPlaying,
+                        audioEnergy = audioEnergy,
+                        onTogglePlayPause = onTogglePlayPause,
+                    )
+                } else {
+                    LiquidVinylTurntableStage(
+                        song = song,
+                        atmosphere = atmosphere,
+                        isPlaying = playback.isPlaying,
+                        richMotion = richMotion,
+                        audioEnergy = audioEnergy,
+                        onTogglePlayPause = onTogglePlayPause,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            // Minimal dual-mode visual pill toggle (黑胶 ↔ 封面)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 22.dp, bottom = 4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.Black.copy(alpha = 0.34f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(999.dp))
+                    .applePressable(pressedScale = 0.92f) { coverShowcaseMode = !coverShowcaseMode }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (coverShowcaseMode) Icons.Rounded.Album else Icons.Rounded.Image,
+                        contentDescription = "切换视觉形态",
+                        tint = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = if (coverShowcaseMode) "黑胶" else "封面",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = Color.White.copy(alpha = 0.88f),
+                    )
+                }
+            }
         }
 
-        Spacer(Modifier.weight(0.45f))
+        Spacer(Modifier.weight(0.42f))
 
         // Orderly Metadata Row: Title/Artist left + Animated Like Heart right
         Row(
@@ -1030,6 +1109,10 @@ private fun BorderlessTransportDeck(
     val isLongForm = playback.song?.contentKind != null && playback.song?.contentKind != ContentKind.MUSIC
     val positionMs by positionMsFlow.collectAsStateWithLifecycle()
     val durationMs = playback.durationMs.coerceAtLeast(1L)
+    val chapterFractions = remember(playback.song?.mid, playback.song?.showNotes, durationMs) {
+        parseShowNoteChapters(playback.song?.showNotes.orEmpty())
+            .mapNotNull { ch -> (ch.startMs.toFloat() / durationMs.toFloat()).takeIf { it in 0.01f..0.99f } }
+    }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     val progress = if (scrubbing) scrubFraction else (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -1040,18 +1123,26 @@ private fun BorderlessTransportDeck(
             .fillMaxWidth()
             .padding(horizontal = if (compact) 18.dp else 26.dp, vertical = if (compact) 6.dp else 10.dp),
     ) {
-        LiquidGlassRangeSlider(
+        OnduneWaveformLensSlider(
             value = progress,
+            durationMs = playback.durationMs,
+            isPlaying = playback.isPlaying,
+            isBuffering = playback.isBuffering,
+            chapterFractions = chapterFractions,
             activeColor = Color.White,
-            trackColor = Color.White.copy(alpha = 0.22f),
-            onValueChange = { frac ->
-                scrubbing = true
-                scrubFraction = frac
+            inactiveColor = Color.White.copy(alpha = 0.22f),
+            formatTime = ::formatDurationMs,
+            onScrubPreview = { frac ->
+                if (frac != null) {
+                    scrubbing = true
+                    scrubFraction = frac
+                } else {
+                    scrubbing = false
+                }
             },
-            onValueChangeFinished = {
-                val committed = scrubFraction
+            onSeekCommit = { frac ->
                 scrubbing = false
-                onSeekTo((committed * durationMs).toLong())
+                onSeekTo((frac * durationMs).toLong())
             },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -1059,8 +1150,16 @@ private fun BorderlessTransportDeck(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(formatDurationMs(displayPos), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.56f))
-            Text(formatDurationMs(playback.durationMs), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.56f))
+            OdometerText(
+                text = formatDurationMs(displayPos),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.62f),
+            )
+            OdometerText(
+                text = formatDurationMs(playback.durationMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.56f),
+            )
         }
 
         Spacer(Modifier.height(if (compact) 8.dp else 18.dp))
@@ -1097,12 +1196,24 @@ private fun BorderlessTransportDeck(
                 )
             }
 
-            // Focal Play/Pause circle with smooth icon morph transition
+            // Focal Play/Pause circle with tactile curvature halo & VoiceMatrix buffering
+            val playGlowAlpha by animateFloatAsState(
+                targetValue = if (playback.isPlaying) 0.28f else 0.0f,
+                animationSpec = tween(420),
+                label = "playHalo",
+            )
             Box(
                 modifier = Modifier
-                    .size(if (compact) 54.dp else 68.dp)
+                    .size(if (compact) 58.dp else 72.dp)
+                    .shadow(
+                        elevation = if (playback.isPlaying) 18.dp else 6.dp,
+                        shape = CircleShape,
+                        ambientColor = Color.White.copy(alpha = playGlowAlpha),
+                        spotColor = Color.White.copy(alpha = playGlowAlpha),
+                    )
                     .clip(CircleShape)
                     .background(Color.White)
+                    .border(1.dp, Color.White.copy(alpha = 0.9f), CircleShape)
                     .applePressable(pressedScale = 0.86f) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onTogglePlayPause()
@@ -1110,10 +1221,9 @@ private fun BorderlessTransportDeck(
                 contentAlignment = Alignment.Center,
             ) {
                 if (playback.isBuffering) {
-                    CircularProgressIndicator(
+                    VoiceMatrixIndicator(
                         color = Color(0xFF14161B),
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(24.dp),
+                        size = 24.dp,
                     )
                 } else {
                     AnimatedContent(
@@ -1606,6 +1716,118 @@ private fun ShowNotesAndChaptersView(
                 text = song.showNotes.ifBlank { "本集暂无 AI 文稿或节目简介，可在下方音效/定时面板开启跳过静音、3.0x 倍速或按集定时停止。" },
                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
                 color = Color.White.copy(alpha = 0.78f),
+            )
+        }
+    }
+}
+
+
+/**
+ * Apple Music–inspired physical floating album cover stage (Dual-Mode counterpart to LiquidVinylTurntableStage):
+ * - Physical Play-Lift (1.0f + rich colored ambient elevation) vs Pause-Sink (0.86f + compact shadow)
+ * - Audio-reactive soft aura ring pulsing gently with real DSP energy
+ * - Crisp top specular bevel highlight simulating physical acrylic sleeve glass
+ */
+@Composable
+private fun AppleFloatingCoverStage(
+    song: Song,
+    atmosphere: ArtworkAtmosphere,
+    isPlaying: Boolean,
+    audioEnergy: Float,
+    onTogglePlayPause: () -> Unit,
+) {
+    val coverScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1.0f else 0.86f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 320f),
+        label = "appleCoverPlayLift",
+    )
+    val elevDp by animateDpAsState(
+        targetValue = if (isPlaying) 34.dp else 10.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 300f),
+        label = "appleCoverElev",
+    )
+    val energyScale = if (isPlaying) 1f + audioEnergy.coerceIn(0f, 1f) * 0.025f else 1f
+    val shape = RoundedCornerShape(28.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 36.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Audio-reactive soft colored ambient back-halo
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .aspectRatio(1f)
+                .graphicsLayer {
+                    val s = coverScale * (1.03f + audioEnergy.coerceIn(0f, 1f) * 0.06f)
+                    scaleX = s
+                    scaleY = s
+                    alpha = if (isPlaying) 0.55f + audioEnergy * 0.25f else 0.18f
+                }
+                .background(
+                    Brush.radialGradient(
+                        listOf(
+                            atmosphere.accent.copy(alpha = 0.65f),
+                            atmosphere.primary.copy(alpha = 0.22f),
+                            Color.Transparent,
+                        )
+                    ),
+                    CircleShape,
+                ),
+        )
+
+        // Floating physical album cover sleeve with specular glass rim
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .aspectRatio(1f)
+                .graphicsLayer {
+                    val s = coverScale * energyScale
+                    scaleX = s
+                    scaleY = s
+                }
+                .shadow(
+                    elevation = elevDp,
+                    shape = shape,
+                    ambientColor = atmosphere.accent.copy(alpha = 0.55f),
+                    spotColor = atmosphere.primary.copy(alpha = 0.65f),
+                )
+                .clip(shape)
+                .applePressable(pressedScale = 0.96f, onClick = onTogglePlayPause),
+        ) {
+            OnduneArtwork(
+                url = song.coverUrl,
+                contentDescription = song.title,
+                shape = shape,
+                borderWidth = 0.dp,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Specular acrylic top-left sheen
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.16f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.12f),
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.55f),
+                                Color.White.copy(alpha = 0.10f),
+                                Color.White.copy(alpha = 0.24f),
+                            )
+                        ),
+                        shape = shape,
+                    ),
             )
         }
     }

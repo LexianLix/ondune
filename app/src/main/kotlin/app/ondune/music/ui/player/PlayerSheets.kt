@@ -82,7 +82,12 @@ import app.ondune.music.core.model.Playlist
 import app.ondune.music.core.model.Song
 import app.ondune.music.core.player.DspTelemetry
 import app.ondune.music.core.player.EqualizerPreset
+import app.ondune.music.ui.graphics.ElasticEqFader
+import app.ondune.music.ui.graphics.HapticRotaryDial
+import app.ondune.music.ui.graphics.LiquidOpticsToggle
 import app.ondune.music.ui.graphics.OnduneArtwork
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import app.ondune.music.ui.state.CommentsUiState
 import app.ondune.music.ui.theme.OnduneColors
 import app.ondune.music.ui.theme.applePressable
@@ -512,13 +517,10 @@ fun AudioFxSheet(
                         color = if (dspTelemetry.loudnessLeveling) palette.accent else palette.textSecondary,
                     )
                 }
-                Switch(
+                LiquidOpticsToggle(
                     checked = dspTelemetry.loudnessLeveling,
                     onCheckedChange = onToggleLoudnessLeveling,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = palette.accent,
-                    ),
+                    accentColor = palette.accent,
                 )
             }
 
@@ -545,13 +547,10 @@ fun AudioFxSheet(
                         color = if (playback.headphoneAutoResume) palette.accent else palette.textSecondary,
                     )
                 }
-                Switch(
+                LiquidOpticsToggle(
                     checked = playback.headphoneAutoResume,
                     onCheckedChange = onToggleHeadphoneAutoResume,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = palette.accent,
-                    ),
+                    accentColor = palette.accent,
                 )
             }
 
@@ -578,13 +577,10 @@ fun AudioFxSheet(
                         color = if (playback.skipSilence) palette.accent else palette.textSecondary,
                     )
                 }
-                Switch(
+                LiquidOpticsToggle(
                     checked = playback.skipSilence,
                     onCheckedChange = onToggleSkipSilence,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = palette.accent,
-                    ),
+                    accentColor = palette.accent,
                 )
             }
 
@@ -725,41 +721,22 @@ fun AudioFxSheet(
                             }
                         }
 
-                        // Compact 10-Band Frequency Sliders
-                        OnduneDspAudioProcessor.CUSTOM_BAND_LABELS.forEachIndexed { idx, freqLabel ->
-                            val db = localGains.getOrElse(idx) { 0f }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "${freqLabel}Hz",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = palette.textSecondary,
-                                    modifier = Modifier.width(42.dp),
-                                )
-                                Slider(
-                                    value = db,
-                                    onValueChange = { v ->
+                        // 10-Channel Analog Console Elastic Vertical Faders (ScreenBench Bulge/Elastic Slider)
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            itemsIndexed(OnduneDspAudioProcessor.CUSTOM_BAND_LABELS) { idx, freqLabel ->
+                                val db = localGains.getOrElse(idx) { 0f }
+                                ElasticEqFader(
+                                    bandLabel = freqLabel,
+                                    gainDb = db,
+                                    accentColor = palette.accent,
+                                    onGainChange = { v ->
                                         val next = localGains.toMutableList().also { it[idx] = v }
                                         localGains = next
+                                        onUpdateCustomEqGains(next)
                                     },
-                                    onValueChangeFinished = {
-                                        onUpdateCustomEqGains(localGains)
-                                    },
-                                    valueRange = -12f..12f,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = palette.accent,
-                                        activeTrackColor = palette.accent,
-                                    ),
-                                    modifier = Modifier.weight(1f).height(30.dp),
-                                )
-                                Text(
-                                    text = String.format(Locale.US, "%+.0f", db),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                    color = if (kotlin.math.abs(db) > 0.4f) palette.accent else palette.textTertiary,
-                                    modifier = Modifier.width(30.dp),
                                 )
                             }
                         }
@@ -767,54 +744,54 @@ fun AudioFxSheet(
                 }
             }
 
-            // Playback Speed
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("播放倍速", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    speeds.forEach { spd ->
-                        val active = kotlin.math.abs(playback.speed - spd) < 0.01f
-                        SheetOptionChip(
-                            label = "${spd}x",
-                            active = active,
-                            onClick = { onSelectSpeed(spd) },
-                        )
-                    }
-                }
-            }
+            // Playback Speed: ScreenBench Haptic Rotary Dial
+            val speedIdx = speeds.indexOfFirst { kotlin.math.abs(playback.speed - it) < 0.04f }.coerceAtLeast(2)
+            HapticRotaryDial(
+                steps = speeds.map { "${it}x" },
+                selectedIndex = speedIdx,
+                onSelectIndex = { idx -> onSelectSpeed(speeds[idx]) },
+                label = "播放倍速 · 拨动刻度盘",
+                accentColor = palette.accent,
+            )
 
-            // Sleep Timer (Minutes + Episode Count for Audiobooks/Podcasts)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val remain = playback.sleepRemainingMs
-                val epsLeft = playback.sleepEpisodesRemaining
-                Text(
-                    text = when {
-                        epsLeft > 0 -> "睡眠定时（播完接下来 $epsLeft 集后停止）"
-                        playback.sleepEndOfTrack -> "睡眠定时（本集/本首播完后停止）"
-                        remain != null -> "睡眠定时（剩余 ${formatDurationMs(remain)}）"
-                        else -> "睡眠定时"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = palette.textSecondary,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    timerOptions.forEach { (mins, label) ->
-                        val active = (mins == null && remain == null && !playback.sleepEndOfTrack && epsLeft <= 0)
-                        SheetOptionChip(
-                            label = label,
-                            active = active,
-                            onClick = { onSelectSleepTimer(mins?.times(60_000L)) },
-                        )
-                    }
-                    listOf(1 to "播完本集", 2 to "播完 2 集", 3 to "播完 3 集").forEach { (epCount, label) ->
-                        val active = epsLeft == epCount || (epCount == 1 && playback.sleepEndOfTrack && epsLeft <= 0)
-                        SheetOptionChip(
-                            label = label,
-                            active = active,
-                            onClick = { onSelectSleepEpisodes(if (active) 0 else epCount) },
-                        )
-                    }
+            // Sleep Timer: ScreenBench Haptic Rotary Dial (Minutes + Episode Count)
+            val sleepModes = listOf(
+                "关闭" to { onSelectSleepTimer(null) },
+                "15分" to { onSelectSleepTimer(15L * 60_000L) },
+                "30分" to { onSelectSleepTimer(30L * 60_000L) },
+                "45分" to { onSelectSleepTimer(45L * 60_000L) },
+                "60分" to { onSelectSleepTimer(60L * 60_000L) },
+                "1集" to { onSelectSleepEpisodes(1) },
+                "2集" to { onSelectSleepEpisodes(2) },
+                "3集" to { onSelectSleepEpisodes(3) },
+            )
+            val remain = playback.sleepRemainingMs
+            val epsLeft = playback.sleepEpisodesRemaining
+            val activeSleepIdx = when {
+                epsLeft == 1 || (playback.sleepEndOfTrack && epsLeft <= 0) -> 5
+                epsLeft == 2 -> 6
+                epsLeft >= 3 -> 7
+                remain != null -> when {
+                    remain <= 20 * 60_000L -> 1
+                    remain <= 35 * 60_000L -> 2
+                    remain <= 50 * 60_000L -> 3
+                    else -> 4
                 }
+                else -> 0
             }
+            val sleepLabel = when {
+                epsLeft > 0 -> "睡眠定时 · 播完 $epsLeft 集后停止"
+                playback.sleepEndOfTrack -> "睡眠定时 · 本集播完后停止"
+                remain != null -> "睡眠定时 · 剩余 ${formatDurationMs(remain)}"
+                else -> "睡眠定时 · 拨动旋钮设定"
+            }
+            HapticRotaryDial(
+                steps = sleepModes.map { it.first },
+                selectedIndex = activeSleepIdx,
+                onSelectIndex = { idx -> sleepModes[idx].second() },
+                label = sleepLabel,
+                accentColor = palette.accent,
+            )
 
             Spacer(Modifier.height(10.dp))
         }

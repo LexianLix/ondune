@@ -90,6 +90,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.ondune.music.core.model.Song
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
+import app.ondune.music.ui.graphics.OdometerText
+import app.ondune.music.ui.graphics.OnduneArtwork
+import app.ondune.music.ui.graphics.VoiceMatrixIndicator
 import app.ondune.music.ui.graphics.rememberArtworkAtmosphere
 import app.ondune.music.ui.theme.applePressable
 import app.ondune.music.ui.theme.artistLine
@@ -151,6 +156,7 @@ fun CdShelfOverlay(
         val scrollPosition = remember { Animatable(0f) }
         var lastHapticIndex by remember { mutableIntStateOf(0) }
         var showSourcePicker by remember { mutableStateOf(false) }
+        var coverFlowMode by remember { mutableStateOf(false) }
 
         val bitmapCache = remember { mutableStateMapOf<String, Bitmap>() }
 
@@ -257,10 +263,10 @@ fun CdShelfOverlay(
                     ),
             )
 
-            // 2. FULL-SCREEN EDGE-TO-EDGE 3D DIAGONAL CD JEWEL-CASE RIBBON
+            // 2. FULL-SCREEN 3D STAGE: DIAGONAL ACRYLIC CD RIBBON <-> 3D PERSPECTIVE COVER FLOW
             if (loading && songs.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color.White.copy(alpha = 0.85f), strokeWidth = 2.5.dp)
+                    VoiceMatrixIndicator(color = Color.White.copy(alpha = 0.9f), size = 34.dp)
                 }
             } else if (songs.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -270,6 +276,38 @@ fun CdShelfOverlay(
                         Text("点击右下角切换数据源", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.56f))
                     }
                 }
+            } else if (coverFlowMode) {
+                CoverFlow3dShelfStage(
+                    songs = songs,
+                    scrollPosition = scrollPosition.value,
+                    onDragDelta = { deltaCards ->
+                        scope.launch {
+                            val next = (scrollPosition.value + deltaCards).coerceIn(-0.35f, songs.lastIndex + 0.35f)
+                            scrollPosition.snapTo(next)
+                            val rounded = next.roundToInt().coerceIn(0, songs.lastIndex)
+                            if (rounded != lastHapticIndex) {
+                                lastHapticIndex = rounded
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                    },
+                    onDragRelease = { velCards ->
+                        val projected = (scrollPosition.value + velCards * 0.16f)
+                            .roundToInt()
+                            .coerceIn(0, songs.lastIndex)
+                        snapToIndex(projected)
+                    },
+                    onTapCard = { idx ->
+                        if (idx == focusedIndex) {
+                            val tapped = songs[idx]
+                            val alreadyPlaying = tapped.mid == currentSongMid && isPlaying
+                            onPlaySongFromShelf(songs, idx, alreadyPlaying)
+                        } else {
+                            snapToIndex(idx, playAfter = false)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
             } else {
                 ExactImage1CdRibbon(
                     songs = songs,
@@ -332,6 +370,37 @@ fun CdShelfOverlay(
                         .padding(horizontal = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    // Dual 3D Shelf View Pill + Odometer index readout
+                    if (songs.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .border(0.7.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+                                    .applePressable(pressedScale = 0.92f) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        coverFlowMode = !coverFlowMode
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = if (coverFlowMode) "Cover Flow 3D ⇄" else "斜列唱片架 ⇄",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.5.sp),
+                                    color = Color.White.copy(alpha = 0.94f),
+                                )
+                            }
+                            OdometerText(
+                                text = "${(focusedIndex + 1).toString().padStart(2, '0')} / ${songs.size.toString().padStart(2, '0')}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.5.sp),
+                                color = Color.White.copy(alpha = 0.68f),
+                            )
+                        }
+                    }
                     AnimatedContent(
                         targetState = focusedSong,
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
@@ -929,5 +998,121 @@ private fun ShelfCircleButton(
                     scaleY = iconScale
                 },
         )
+    }
+}
+
+
+/**
+ * ScreenBench-inspired 3D Perspective Vinyl Cover Flow Stage:
+ * True GPU rotationY perspective fan, glossy vinyl reflection, subtle specular bevel,
+ * momentum fling & tap-to-focus / tap-center-to-play.
+ */
+@Composable
+private fun CoverFlow3dShelfStage(
+    songs: List<Song>,
+    scrollPosition: Float,
+    onDragDelta: (Float) -> Unit,
+    onDragRelease: (Float) -> Unit,
+    onTapCard: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val centerIndex = scrollPosition.roundToInt().coerceIn(0, songs.lastIndex)
+    val visibleRange = (centerIndex - 4).coerceAtLeast(0)..(centerIndex + 4).coerceAtMost(songs.lastIndex)
+    var lastVelCards by remember { mutableStateOf(0f) }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .pointerInput(songs.size) {
+                val dragUnitPx = 220.dp.toPx()
+                detectHorizontalDragGestures(
+                    onDragStart = { lastVelCards = 0f },
+                    onDragEnd = { onDragRelease(lastVelCards) },
+                    onDragCancel = { onDragRelease(0f) },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        val delta = -dragAmount / dragUnitPx
+                        lastVelCards = delta * 14f
+                        onDragDelta(delta)
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        val cardSize = (minOf(maxWidth, maxHeight) * 0.62f).coerceIn(210.dp, 290.dp)
+        val stepPx = with(density) { (cardSize * 0.54f).toPx() }
+        val shape = RoundedCornerShape(24.dp)
+
+        // Draw outer cards first, center focused card last for crisp z-sorting
+        val drawOrder = visibleRange.sortedByDescending { abs(it - scrollPosition) }
+        drawOrder.forEach { idx ->
+            val song = songs[idx]
+            val delta = idx - scrollPosition
+            val ad = abs(delta)
+            val tx = delta * stepPx
+            val rotY = (-delta * 34f).coerceIn(-56f, 56f)
+            val scale = (1.02f - ad * 0.16f).coerceIn(0.62f, 1.02f)
+            val alphaVal = (1f - ad * 0.24f).coerceIn(0.18f, 1f)
+            val depthBlur = if (ad > 0.6f) ((ad - 0.6f) * 2.2f).coerceAtMost(5.5f).dp else 0.dp
+
+            Box(
+                modifier = Modifier
+                    .zIndex(100f - ad * 10f)
+                    .size(cardSize)
+                    .graphicsLayer {
+                        translationX = tx
+                        rotationY = rotY
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = alphaVal
+                        cameraDistance = 14f * density.density
+                    }
+                    .then(if (depthBlur > 0.dp) Modifier.blur(depthBlur, BlurredEdgeTreatment.Unbounded) else Modifier)
+                    .shadow(
+                        elevation = if (ad < 0.45f) 28.dp else 10.dp,
+                        shape = shape,
+                        ambientColor = Color.Black.copy(alpha = 0.55f),
+                    )
+                    .clip(shape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onTapCard(idx) },
+                    ),
+            ) {
+                OnduneArtwork(
+                    url = song.coverUrl,
+                    contentDescription = song.title,
+                    shape = shape,
+                    borderWidth = 0.dp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // Glossy diagonal studio sheen & bevel border
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = if (ad < 0.45f) 0.20f else 0.08f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.18f),
+                                )
+                            )
+                        )
+                        .border(
+                            width = if (ad < 0.45f) 1.2.dp else 0.7.dp,
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = if (ad < 0.45f) 0.78f else 0.26f),
+                                    Color.White.copy(alpha = 0.12f),
+                                    Color.White.copy(alpha = 0.34f),
+                                )
+                            ),
+                            shape = shape,
+                        ),
+                )
+            }
+        }
     }
 }

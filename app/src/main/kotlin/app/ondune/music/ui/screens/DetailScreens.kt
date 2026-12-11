@@ -43,6 +43,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import app.ondune.music.ui.graphics.OdometerText
+import app.ondune.music.ui.graphics.SwipeableActionTrackRow
+import app.ondune.music.ui.graphics.VoiceMatrixIndicator
 import app.ondune.music.ui.graphics.LiquidGlassButton
 import app.ondune.music.ui.graphics.LiquidGlassCircleButton
 import app.ondune.music.ui.graphics.LiquidGlassSurface
@@ -108,10 +117,13 @@ fun CollectionDetailScreen(
     viewModel: CollectionViewModel,
     currentSongMid: String?,
     isPlaying: Boolean,
+    isSongLiked: (Song) -> Boolean = { false },
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayOrExpand: (List<Song>, Int, Boolean) -> Unit,
     onResumeAt: (List<Song>, Int, Long) -> Unit = { list, idx, _ -> onPlayOrExpand(list, idx, false) },
+    onPlayNext: (Song) -> Unit = {},
+    onToggleLike: (Song) -> Unit = {},
     onSongMore: (Song, Boolean, (() -> Unit)?) -> Unit,
     onOpenDownloads: () -> Unit,
     onMessage: (String) -> Unit,
@@ -141,22 +153,40 @@ fun CollectionDetailScreen(
         }
     }
 
+    val listState = rememberLazyListState()
+    val headerCollapse by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / 420f).coerceIn(0f, 1f)
+        }
+    }
+    val barAlpha by animateFloatAsState(
+        targetValue = if (headerCollapse > 0.55f) 1f else 0f,
+        animationSpec = tween(220),
+        label = "detailBarAlpha",
+    )
+
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomPadding),
         ) {
-            // Natural Flow Hero (Zero hardcoded top overlap!)
+            // Natural Flow Parallax Hero
             item("collection_hero") {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     val heroUrl = state.coverUrl ?: coverUrl
+                    val parallaxOffset = if (listState.firstVisibleItemIndex == 0) {
+                        listState.firstVisibleItemScrollOffset * 0.38f
+                    } else 0f
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(290.dp)
+                            .height(296.dp)
+                            .clip(RoundedCornerShape(0.dp))
                             .background(palette.surfaceElevated)
                     ) {
                         if (!heroUrl.isNullOrBlank()) {
@@ -167,7 +197,14 @@ fun CollectionDetailScreen(
                                     .build(),
                                 contentDescription = state.title,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        translationY = parallaxOffset
+                                        val sc = 1f + (1f - headerCollapse) * 0.04f
+                                        scaleX = sc
+                                        scaleY = sc
+                                    },
                             )
                         }
                         Box(
@@ -518,34 +555,43 @@ fun CollectionDetailScreen(
                         } else if (kind == CollectionKind.ALBUM || kind == CollectionKind.CHART) {
                             idx + 1
                         } else null
-                        SongListRow(
-                            song = song,
-                            isCurrent = song.mid == currentSongMid,
-                            isPlaying = isPlaying,
-                            trackNumber = chapterNum,
-                            showCover = kind != CollectionKind.ALBUM && !state.isLongForm,
-                            showSourceBadge = !state.isLongForm,
-                            onClick = {
-                                val resume = state.resumeProgress
-                                if (state.isLongForm && resume != null && resume.trackMid == song.mid && resume.positionMs > 3000L) {
-                                    onResumeAt(displayedSongs, idx, resume.positionMs)
-                                } else {
-                                    onPlayOrExpand(displayedSongs, idx, false)
-                                }
+                        SwipeableActionTrackRow(
+                            isLiked = isSongLiked(song),
+                            onPlayNext = {
+                                onPlayNext(song)
+                                onMessage("已设为下一首播放：${song.title}")
                             },
-                            onMoreClick = {
-                                val removeCallback: (() -> Unit)? = if (kind == CollectionKind.PLAYLIST && state.isOwned) {
-                                    { viewModel.removeSongFromOwnedPlaylist(song, onMessage) }
-                                } else null
-                                onSongMore(song, kind == CollectionKind.PLAYLIST && state.isOwned, removeCallback)
-                            },
-                        )
+                            onToggleLike = { onToggleLike(song) },
+                        ) {
+                            SongListRow(
+                                song = song,
+                                isCurrent = song.mid == currentSongMid,
+                                isPlaying = isPlaying,
+                                trackNumber = chapterNum,
+                                showCover = kind != CollectionKind.ALBUM && !state.isLongForm,
+                                showSourceBadge = !state.isLongForm,
+                                onClick = {
+                                    val resume = state.resumeProgress
+                                    if (state.isLongForm && resume != null && resume.trackMid == song.mid && resume.positionMs > 3000L) {
+                                        onResumeAt(displayedSongs, idx, resume.positionMs)
+                                    } else {
+                                        onPlayOrExpand(displayedSongs, idx, false)
+                                    }
+                                },
+                                onMoreClick = {
+                                    val removeCallback: (() -> Unit)? = if (kind == CollectionKind.PLAYLIST && state.isOwned) {
+                                        { viewModel.removeSongFromOwnedPlaylist(song, onMessage) }
+                                    } else null
+                                    onSongMore(song, kind == CollectionKind.PLAYLIST && state.isOwned, removeCallback)
+                                },
+                            )
+                        }
                     }
                     if (state.nextPage != null) {
                         item {
                             Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
                                 if (state.loadingMore) {
-                                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                    VoiceMatrixIndicator(color = palette.accent, size = 22.dp)
                                 } else {
                                     TextButton(onClick = viewModel::loadMore) {
                                         Text("加载更多曲目", color = palette.accent)
@@ -558,61 +604,104 @@ fun CollectionDetailScreen(
             }
         }
 
-        // Pinned Floating Top Back & Collect Buttons (always reachable while scrolling!)
-        Row(
+        // Collapsing Floating Liquid Glass Top Bar (morphs cleanly as hero scrolls off!)
+        Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
+                .background(
+                    palette.background.copy(alpha = barAlpha * 0.86f)
+                )
                 .statusBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.36f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                    .applePressable(pressedScale = 0.88f, onClick = onBack),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(21.dp))
-            }
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.36f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                            .applePressable(pressedScale = 0.88f, onClick = onBack),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(21.dp))
+                    }
 
-            if (state.isLongForm) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(if (state.inBookshelf) Color(0xFFE66510) else Color.Black.copy(alpha = 0.36f))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.30f), CircleShape)
-                        .applePressable(pressedScale = 0.88f) { viewModel.toggleBookshelf(onMessage) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (state.inBookshelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                        contentDescription = if (state.inBookshelf) "已在书架" else "加入书架",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
-                    )
+                    if (barAlpha > 0.05f) {
+                        Text(
+                            text = state.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = palette.textPrimary.copy(alpha = barAlpha),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
-            } else if (kind == CollectionKind.PLAYLIST && !state.isOwned && !id.startsWith("ne_") && !id.startsWith("kg_") && !id.startsWith("kw_") && !id.startsWith("local_") && !id.startsWith("sub_")) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.36f))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                        .applePressable(pressedScale = 0.88f) { viewModel.toggleCollected(onMessage) },
-                    contentAlignment = Alignment.Center,
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = if (state.isCollected) Icons.Rounded.Check else Icons.Rounded.Add,
-                        contentDescription = if (state.isCollected) "已收藏" else "收藏歌单",
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp),
-                    )
+                    if (barAlpha > 0.1f && displayedSongs.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .graphicsLayer { alpha = barAlpha; scaleX = 0.85f + barAlpha * 0.15f; scaleY = 0.85f + barAlpha * 0.15f }
+                                .clip(CircleShape)
+                                .background(palette.accent)
+                                .applePressable(pressedScale = 0.90f) { onPlayOrExpand(displayedSongs, 0, false) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = "播放全部", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                    }
+
+                    if (state.isLongForm) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(if (state.inBookshelf) Color(0xFFE66510) else Color.Black.copy(alpha = 0.36f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                                .applePressable(pressedScale = 0.88f) { viewModel.toggleBookshelf(onMessage) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (state.inBookshelf) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = if (state.inBookshelf) "已在书架" else "加入书架",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    } else if (kind == CollectionKind.PLAYLIST && !state.isOwned && !id.startsWith("ne_") && !id.startsWith("kg_") && !id.startsWith("kw_") && !id.startsWith("local_") && !id.startsWith("sub_")) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.36f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                .applePressable(pressedScale = 0.88f) { viewModel.toggleCollected(onMessage) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (state.isCollected) Icons.Rounded.Check else Icons.Rounded.Add,
+                                contentDescription = if (state.isCollected) "已收藏" else "收藏歌单",
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

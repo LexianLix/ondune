@@ -594,12 +594,14 @@ fun LiquidGlassTabs(
     val palette = OnduneColors.current
     val haptic = LocalHapticFeedback.current
     val safeIndex = selectedIndex.coerceIn(0, tabs.lastIndex)
+    var dragIndex by remember { mutableStateOf<Float?>(null) }
+    val targetPos = dragIndex ?: safeIndex.toFloat()
     val animatedIndex by animateFloatAsState(
-        targetValue = safeIndex.toFloat(),
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
+        targetValue = targetPos,
+        animationSpec = spring(dampingRatio = 0.64f, stiffness = 420f),
         label = "glassTabsTravel",
     )
-    val travelVelocity = abs(animatedIndex - safeIndex.toFloat()).coerceIn(0f, 1f)
+    val travelVelocity = abs(animatedIndex - targetPos).coerceIn(0f, 1.2f)
     val pillRadius = height / 2
 
     LiquidGlassSurface(
@@ -607,13 +609,42 @@ fun LiquidGlassTabs(
         shape = RoundedCornerShape(pillRadius),
         darkGlass = darkGlass,
         blurRadius = 18.dp,
-        borderWidth = 0.75.dp,
+        borderWidth = 0.8.dp,
         cornerRadiusHint = pillRadius,
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(3.dp),
+                .padding(3.dp)
+                .pointerInput(tabs.size, safeIndex) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            val frac = ((offset.x / size.width.coerceAtLeast(1)) * tabs.size - 0.5f)
+                                .coerceIn(0f, tabs.lastIndex.toFloat())
+                            dragIndex = frac
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val frac = ((change.position.x / size.width.coerceAtLeast(1)) * tabs.size - 0.5f)
+                                .coerceIn(0f, tabs.lastIndex.toFloat())
+                            val prevSnap = dragIndex?.roundToInt()
+                            dragIndex = frac
+                            val nextSnap = frac.roundToInt().coerceIn(0, tabs.lastIndex)
+                            if (prevSnap != null && nextSnap != prevSnap) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onDragEnd = {
+                            val snapped = (dragIndex ?: safeIndex.toFloat()).roundToInt().coerceIn(0, tabs.lastIndex)
+                            dragIndex = null
+                            if (snapped != safeIndex) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(snapped)
+                            }
+                        },
+                        onDragCancel = { dragIndex = null },
+                    )
+                },
         ) {
             val count = tabs.size
             val slotWidth = maxWidth / count
@@ -621,40 +652,43 @@ fun LiquidGlassTabs(
             val slotPx = with(density) { slotWidth.toPx() }
             val lensOffsetX = (animatedIndex * slotPx).roundToInt()
             val lensHeight = maxHeight
+            val stretchFactor = if (dragIndex != null) 0.10f else (travelVelocity * 0.14f)
 
-            // Traveling refractive optical glass lens
+            // Traveling refractive optical glass lens (ScreenBench Lens Segment + squash & stretch)
             Box(
                 modifier = Modifier
                     .offset { IntOffset(lensOffsetX, 0) }
                     .width(slotWidth)
                     .height(lensHeight)
                     .graphicsLayer {
-                        scaleX = 1f + travelVelocity * 0.08f
-                        scaleY = 1f - travelVelocity * 0.04f
+                        scaleX = 1f + stretchFactor
+                        scaleY = 1f - stretchFactor * 0.45f
                     }
+                    .liquidLensRefract(cornerRadiusDp = pillRadius, strengthPx = 5.5f, dispersionPx = 1.2f)
                     .clip(RoundedCornerShape(pillRadius))
                     .background(
                         Brush.verticalGradient(
                             if (darkGlass || palette.isDark) {
                                 listOf(
-                                    Color.White.copy(alpha = 0.24f),
-                                    Color.White.copy(alpha = 0.11f),
+                                    Color.White.copy(alpha = 0.28f),
+                                    (accentColor ?: palette.accent).copy(alpha = 0.12f),
+                                    Color.White.copy(alpha = 0.10f),
                                 )
                             } else {
                                 listOf(
-                                    Color.White.copy(alpha = 0.88f),
-                                    Color.White.copy(alpha = 0.62f),
+                                    Color.White.copy(alpha = 0.94f),
+                                    Color.White.copy(alpha = 0.72f),
                                 )
                             }
                         )
                     )
                     .border(
-                        width = 0.9.dp,
+                        width = 0.95.dp,
                         brush = Brush.linearGradient(
                             listOf(
-                                Color.White.copy(alpha = if (darkGlass || palette.isDark) 0.56f else 0.95f),
-                                (accentColor ?: palette.accent).copy(alpha = 0.24f),
-                                Color.White.copy(alpha = if (darkGlass || palette.isDark) 0.28f else 0.72f),
+                                Color.White.copy(alpha = if (darkGlass || palette.isDark) 0.62f else 0.98f),
+                                (accentColor ?: palette.accent).copy(alpha = 0.34f),
+                                Color.White.copy(alpha = if (darkGlass || palette.isDark) 0.28f else 0.76f),
                             )
                         ),
                         shape = RoundedCornerShape(pillRadius),

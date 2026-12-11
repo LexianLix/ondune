@@ -81,6 +81,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.ondune.music.core.model.LyricLine
+import app.ondune.music.ui.graphics.OdometerText
+import app.ondune.music.ui.graphics.VoiceMatrixIndicator
 import app.ondune.music.ui.state.LyricsUiState
 import app.ondune.music.ui.theme.LyricAlignMode
 import app.ondune.music.ui.theme.LyricFontScale
@@ -289,10 +291,9 @@ fun AppleLyricsView(
 
             when {
                 lyricsState.loading -> {
-                    CircularProgressIndicator(
-                        color = Color.White.copy(alpha = 0.85f),
-                        strokeWidth = 2.4.dp,
-                        modifier = Modifier.size(28.dp),
+                    VoiceMatrixIndicator(
+                        color = Color.White.copy(alpha = 0.9f),
+                        size = 32.dp,
                     )
                 }
                 lyricsState.error != null -> {
@@ -394,7 +395,7 @@ fun AppleLyricsView(
                         ) {
                             Icon(Icons.Rounded.Remove, contentDescription = "-0.2秒", tint = Color.White, modifier = Modifier.size(16.dp))
                         }
-                        Text(
+                        OdometerText(
                             text = String.format(Locale.US, "%+.1fs", lyricOffsetMs / 1000f),
                             style = MaterialTheme.typography.labelLarge,
                             color = Color.White,
