@@ -3,13 +3,16 @@ package app.ondune.music.ui.state
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.ondune.music.core.data.AuthRepository
+import app.ondune.music.core.data.BackupRepository
 import app.ondune.music.core.data.BrowseRepository
 import app.ondune.music.core.data.DownloadRepository
 import app.ondune.music.core.data.HomeRepository
 import app.ondune.music.core.data.LibraryRepository
 import app.ondune.music.core.data.MultiPlatformRepository
+import app.ondune.music.core.data.OnduneBackupSummary
 import app.ondune.music.core.data.SettingsRepository
 import app.ondune.music.core.data.SongDetailRepository
+import app.ondune.music.core.data.WebDavConfig
 import app.ondune.music.core.model.AudioQuality
 import app.ondune.music.core.model.AudioSource
 import app.ondune.music.core.model.AuthState
@@ -23,9 +26,11 @@ import app.ondune.music.core.model.RepeatMode
 import app.ondune.music.core.model.Song
 import app.ondune.music.core.model.TranscriptSegment
 import app.ondune.music.core.model.UserSettings
+import app.ondune.music.core.player.AutoEqCatalog
 import app.ondune.music.core.player.DspTelemetry
 import app.ondune.music.core.player.EqualizerPreset
 import app.ondune.music.core.player.PlayerController
+import app.ondune.music.core.player.StreamCacheStats
 import app.ondune.music.overlay.DesktopLyricsOverlayManager
 import app.ondune.music.ui.theme.AppIconStyle
 import app.ondune.music.ui.theme.AppThemeMode
@@ -95,6 +100,7 @@ class OnduneAppViewModel @Inject constructor(
     private val songDetailRepository: SongDetailRepository,
     private val downloadRepository: DownloadRepository,
     private val settingsRepository: SettingsRepository,
+    private val backupRepository: BackupRepository,
     private val uiPreferencesStore: UiPreferencesStore,
     private val desktopLyricsOverlay: DesktopLyricsOverlayManager,
     private val updateManager: AppUpdateManager,
@@ -106,7 +112,14 @@ class OnduneAppViewModel @Inject constructor(
     val dspTelemetry: StateFlow<DspTelemetry> = player.dspTelemetry
     val audioEnergy: StateFlow<Float> = player.audioEnergy
     val customEqGains: StateFlow<List<Float>> = player.customEqGains
+    val streamCacheStats: StateFlow<StreamCacheStats> = player.streamCacheStats
     val updateState: StateFlow<UpdateUiState> = updateManager.state
+    private val _webDavConfig = MutableStateFlow(WebDavConfig())
+    val webDavConfig: StateFlow<WebDavConfig> = _webDavConfig.asStateFlow()
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+    private val _enrichingLocalAudio = MutableStateFlow(false)
+    val enrichingLocalAudio: StateFlow<Boolean> = _enrichingLocalAudio.asStateFlow()
     val authState: StateFlow<AuthState> = authRepository.state
     val netEaseAuthState: StateFlow<AuthState> = multiPlatformRepository.netEaseState
     val useMockData: StateFlow<Boolean> = settingsRepository.useMockData
@@ -244,6 +257,10 @@ class OnduneAppViewModel @Inject constructor(
         viewModelScope.launch {
             delay(2800L)
             updateManager.checkForUpdates(silent = true)
+        }
+        viewModelScope.launch {
+            runCatching { backupRepository.loadWebDavConfig() }
+                .onSuccess { _webDavConfig.value = it }
         }
     }
 
@@ -484,6 +501,143 @@ class OnduneAppViewModel @Inject constructor(
 
     fun setCustomEqualizerGains(gainsDb: List<Float>) {
         viewModelScope.launch { runCatching { player.setCustomEqualizerGains(gainsDb) } }
+    }
+
+    fun applyAutoEqProfile(profileId: String?) {
+        viewModelScope.launch {
+            runCatching { player.applyAutoEqProfile(profileId) }
+                .onSuccess {
+                    val name = AutoEqCatalog.findById(profileId)?.displayName
+                    emitMessage(if (name != null) "已启用 AutoEQ 校准：$name" else "已关闭耳机校准")
+                }
+        }
+    }
+
+    fun setDeviceEqMemoryEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { player.setDeviceEqMemoryEnabled(enabled) }
+                .onSuccess { emitMessage(if (enabled) "已开启蓝牙/耳机独立音效记忆" else "已关闭设备独立音效记忆") }
+        }
+    }
+
+    fun setStreamCacheLimitMb(limitMb: Int) {
+        viewModelScope.launch {
+            runCatching { player.setStreamCacheLimitMb(limitMb) }
+                .onSuccess {
+                    val label = when {
+                        limitMb <= 0 -> "已关闭边听边存缓存"
+                        limitMb >= 1024 -> "边听边存上限已设为 ${limitMb / 1024} GB"
+                        else -> "边听边存上限已设为 $limitMb MB"
+                    }
+                    emitMessage(label)
+                }
+        }
+    }
+
+    fun clearStreamCache() {
+        viewModelScope.launch {
+            runCatching { player.clearStreamCache() }
+                .onSuccess { emitMessage("已清空边听边存播放缓存") }
+        }
+    }
+
+    fun setBluetoothLyricsEnabled(enabled: Boolean) {
+        uiPreferencesStore.setBluetoothLyricsEnabled(enabled)
+        if (!enabled) player.updateAvrcpLyricLine(null)
+        emitMessage(if (enabled) "已开启蓝牙车载 / 手表歌词推送" else "已关闭蓝牙歌词推送")
+    }
+
+    fun enrichLocalAudio() {
+        if (_enrichingLocalAudio.value) return
+        viewModelScope.launch {
+            _enrichingLocalAudio.value = true
+            try {
+                val count = multiPlatformRepository.enrichLocalAudio()
+                emitMessage(
+                    if (count > 0) "已为 $count 首本地歌曲补全在线封面与歌词"
+                    else "本地曲库封面与歌词已全部就绪，或尚未扫描到本地歌曲",
+                )
+            } catch (e: Throwable) {
+                emitMessage(e.toFriendlyMessage())
+            } finally {
+                _enrichingLocalAudio.value = false
+            }
+        }
+    }
+
+    suspend fun buildBackupJson(): Pair<String, OnduneBackupSummary> =
+        backupRepository.exportBackupJson(player.exportDeviceEqProfilesJson())
+
+    fun importBackupJson(rawJson: String) {
+        if (_backupBusy.value) return
+        viewModelScope.launch {
+            _backupBusy.value = true
+            try {
+                val summary = backupRepository.importBackupJson(rawJson) { deviceEq ->
+                    player.importDeviceEqProfilesJson(deviceEq)
+                }
+                uiPreferencesStore.reload()
+                _libraryVersion.value += 1
+                emitMessage("已恢复备份：${summary.playlistCount} 个歌单 · ${summary.podcastCount} 个播客 · ${summary.audiobookProgressCount} 条听书进度")
+            } catch (e: Throwable) {
+                emitMessage(e.toFriendlyMessage())
+            } finally {
+                _backupBusy.value = false
+            }
+        }
+    }
+
+    fun saveWebDavConfig(config: WebDavConfig) {
+        viewModelScope.launch {
+            runCatching { backupRepository.saveWebDavConfig(config) }
+                .onSuccess {
+                    _webDavConfig.value = config
+                    emitMessage("WebDAV 配置已加密保存")
+                }
+                .onFailure { emitMessage(it.toFriendlyMessage()) }
+        }
+    }
+
+    fun uploadBackupToWebDav(config: WebDavConfig? = null) {
+        if (_backupBusy.value) return
+        viewModelScope.launch {
+            _backupBusy.value = true
+            try {
+                if (config != null) {
+                    backupRepository.saveWebDavConfig(config)
+                    _webDavConfig.value = config
+                }
+                val summary = backupRepository.uploadToWebDav(player.exportDeviceEqProfilesJson())
+                emitMessage("已同步至 WebDAV（${summary.playlistCount} 个歌单 · ${summary.podcastCount} 个播客）")
+            } catch (e: Throwable) {
+                emitMessage(e.toFriendlyMessage())
+            } finally {
+                _backupBusy.value = false
+            }
+        }
+    }
+
+    fun restoreBackupFromWebDav(config: WebDavConfig? = null) {
+        if (_backupBusy.value) return
+        viewModelScope.launch {
+            _backupBusy.value = true
+            try {
+                if (config != null) {
+                    backupRepository.saveWebDavConfig(config)
+                    _webDavConfig.value = config
+                }
+                val summary = backupRepository.restoreFromWebDav { deviceEq ->
+                    player.importDeviceEqProfilesJson(deviceEq)
+                }
+                uiPreferencesStore.reload()
+                _libraryVersion.value += 1
+                emitMessage("已从 WebDAV 恢复：${summary.playlistCount} 个歌单 · ${summary.podcastCount} 个播客")
+            } catch (e: Throwable) {
+                emitMessage(e.toFriendlyMessage())
+            } finally {
+                _backupBusy.value = false
+            }
+        }
     }
 
     fun setCrossfadeSeconds(seconds: Int) {

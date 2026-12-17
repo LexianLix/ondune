@@ -21,6 +21,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -28,6 +30,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import java.io.File
 import app.ondune.music.core.data.AppScope
 import app.ondune.music.core.data.AuthRepository
 import app.ondune.music.core.data.PlaybackHistory
@@ -81,6 +84,21 @@ internal class MediaPlayer @Inject constructor(
     override val audioEnergy = mutableAudioEnergy.asStateFlow()
     private val mutableCustomEqGains = MutableStateFlow(dspProcessor.customBandGains())
     override val customEqGains = mutableCustomEqGains.asStateFlow()
+    private val deviceProfileStore = AudioDeviceProfileStore(context)
+    private var streamCacheLimitMb = dspPrefs.getInt("stream_cache_limit_mb", StreamAudioCache.DEFAULT_LIMIT_MB).coerceIn(0, 4096)
+    private val streamCache = StreamAudioCache(File(context.cacheDir, "ondune_stream_cache")) {
+        streamCacheLimitMb.toLong() * 1024L * 1024L
+    }
+    private val mutableStreamCacheStats = MutableStateFlow(streamCache.stats())
+    override val streamCacheStats = mutableStreamCacheStats.asStateFlow()
+    internal val avrcpLyricLine = MutableStateFlow<String?>(null)
+    private var activeDeviceKey: String = "speaker"
+    private var activeDeviceName: String = "扬声器"
+    private var activeAutoEqId: String? = dspPrefs.getString("dsp_autoeq_id", null)?.takeIf { it.isNotBlank() }
+    private var deviceEqMemoryEnabled: Boolean = deviceProfileStore.isAutoMemoryEnabled()
+    private var transientRetryCount = 0
+    private var retryJob: Job? = null
+    private var lastLufsSongMid: String? = null
     private var quality = AudioQuality.STANDARD_128
     private var deadline: Long? = null
     private var sleepEndOfTrack = false
@@ -108,6 +126,7 @@ internal class MediaPlayer @Inject constructor(
     private val audioManager by lazy { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     private val headphoneCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            syncActiveAudioDevice(applySavedProfile = true)
             if (removedDevices.none(::isHeadphoneOutput)) return
             val stillConnected = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                 ?.any(::isHeadphoneOutput) == true
@@ -126,6 +145,7 @@ internal class MediaPlayer @Inject constructor(
         }
 
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            syncActiveAudioDevice(applySavedProfile = true)
             if (!headphoneAutoResume || pausedByHeadphoneDisconnectAt == 0L) return
             if (addedDevices.none(::isHeadphoneOutput)) return
             val elapsed = SystemClock.elapsedRealtime() - pausedByHeadphoneDisconnectAt
@@ -145,6 +165,57 @@ internal class MediaPlayer @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun resolvePrimaryAudioDevice(): AudioDeviceInfo? {
+        val outputs = runCatching { audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull().orEmpty()
+        return outputs.firstOrNull {
+            it.isSink && it.type in setOf(
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_USB_HEADSET,
+                AudioDeviceInfo.TYPE_USB_DEVICE,
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            )
+        }
+    }
+
+    private fun syncActiveAudioDevice(applySavedProfile: Boolean) {
+        val (key, name) = AudioDeviceProfileStore.deviceKeyFor(resolvePrimaryAudioDevice())
+        val changed = key != activeDeviceKey || name != activeDeviceName
+        activeDeviceKey = key
+        activeDeviceName = name
+        if (applySavedProfile && changed && deviceEqMemoryEnabled) {
+            val saved = deviceProfileStore.get(key)
+            if (saved != null) {
+                requestedPreset = saved.presetId
+                activeAutoEqId = saved.autoEqId
+                if (saved.presetId == OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID) {
+                    dspProcessor.setCustomBandGains(saved.customGains)
+                    mutableCustomEqGains.value = saved.customGains
+                } else {
+                    dspProcessor.setPreset(saved.presetId)
+                }
+                dspProcessor.setLoudnessLeveling(saved.loudnessLeveling)
+                mutableDspTelemetry.value = dspProcessor.telemetry()
+            }
+        }
+        if (changed) publish()
+    }
+
+    private fun persistActiveDeviceProfile() {
+        if (!deviceEqMemoryEnabled) return
+        deviceProfileStore.save(
+            AudioDeviceEqProfile(
+                deviceKey = activeDeviceKey,
+                deviceName = activeDeviceName,
+                presetId = requestedPreset,
+                customGains = dspProcessor.customBandGains(),
+                autoEqId = activeAutoEqId,
+                loudnessLeveling = dspProcessor.isLoudnessLevelingEnabled(),
+            ),
+        )
     }
 
     private val http = client.newBuilder()
@@ -177,7 +248,11 @@ internal class MediaPlayer @Inject constructor(
                     .build()
             }
         }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+            .build()
         ExoPlayer.Builder(context, renderersFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
@@ -187,6 +262,7 @@ internal class MediaPlayer @Inject constructor(
 
     init {
         runCatching {
+            syncActiveAudioDevice(applySavedProfile = true)
             audioManager?.registerAudioDeviceCallback(headphoneCallback, Handler(Looper.getMainLooper()))
         }
         scope.launch {
@@ -215,6 +291,7 @@ internal class MediaPlayer @Inject constructor(
                     if (deadline?.let { now >= it } == true) {
                         deadline = null
                         engine.pause()
+                        engine.volume = 1f
                         publish()
                     }
                     if (engine.isPlaying) {
@@ -222,7 +299,7 @@ internal class MediaPlayer @Inject constructor(
                         val dur = duration()
                         position.value = pos
                         mutableAudioEnergy.value = dspProcessor.reactiveEnergy()
-                        applyCrossfadeEnvelope(pos, dur)
+                        applyVolumeEnvelope(pos, dur)
                         val nextTelemetry = dspProcessor.telemetry()
                         if (nextTelemetry != mutableDspTelemetry.value) {
                             mutableDspTelemetry.value = nextTelemetry
@@ -281,6 +358,9 @@ internal class MediaPlayer @Inject constructor(
     override suspend fun play() = onMain {
         if (engine.mediaItemCount > 0) {
             ensureService()
+            retryJob?.cancel()
+            transientRetryCount = 0
+            engine.volume = 1f
             if (engine.playerError != null) {
                 error = null
                 engine.prepare()
@@ -402,8 +482,13 @@ internal class MediaPlayer @Inject constructor(
             throw OnduneException(FailureKind.DEVICE, "没有找到这个 DSP 均衡器预设")
         }
         requestedPreset = id
+        if (id != OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID) {
+            activeAutoEqId = null
+            dspPrefs.edit().remove("dsp_autoeq_id").apply()
+        }
         dspProcessor.setPreset(id)
         dspPrefs.edit().putInt("dsp_preset", id ?: -1).apply()
+        persistActiveDeviceProfile()
         mutableDspTelemetry.value = dspProcessor.telemetry()
         publish()
     }
@@ -411,20 +496,76 @@ internal class MediaPlayer @Inject constructor(
     override suspend fun setCustomEqualizerGains(gainsDb: List<Float>) = onMain {
         val clamped = List(10) { idx -> gainsDb.getOrElse(idx) { 0f }.coerceIn(-12f, 12f) }
         requestedPreset = OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID
+        activeAutoEqId = null
         dspProcessor.setCustomBandGains(clamped)
         dspPrefs.edit()
             .putInt("dsp_preset", OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID)
             .putString("dsp_custom_10band", clamped.joinToString(",") { "%.2f".format(it) })
+            .remove("dsp_autoeq_id")
             .apply()
+        persistActiveDeviceProfile()
         mutableCustomEqGains.value = clamped
         mutableDspTelemetry.value = dspProcessor.telemetry()
+        publish()
+    }
+
+    override suspend fun applyAutoEqProfile(profileId: String?) = onMain {
+        val profile = AutoEqCatalog.findById(profileId)
+        if (profile == null) {
+            activeAutoEqId = null
+            requestedPreset = null
+            dspProcessor.setPreset(null)
+            dspPrefs.edit().putInt("dsp_preset", -1).remove("dsp_autoeq_id").apply()
+        } else {
+            val clamped = List(10) { idx -> profile.gainsDb.getOrElse(idx) { 0f }.coerceIn(-12f, 12f) }
+            activeAutoEqId = profile.id
+            requestedPreset = OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID
+            dspProcessor.setCustomBandGains(clamped)
+            dspPrefs.edit()
+                .putInt("dsp_preset", OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID)
+                .putString("dsp_custom_10band", clamped.joinToString(",") { "%.2f".format(it) })
+                .putString("dsp_autoeq_id", profile.id)
+                .apply()
+            mutableCustomEqGains.value = clamped
+        }
+        persistActiveDeviceProfile()
+        mutableDspTelemetry.value = dspProcessor.telemetry()
+        publish()
+    }
+
+    override suspend fun setDeviceEqMemoryEnabled(enabled: Boolean) = onMain {
+        deviceEqMemoryEnabled = enabled
+        deviceProfileStore.setAutoMemoryEnabled(enabled)
+        if (enabled) persistActiveDeviceProfile()
         publish()
     }
 
     override suspend fun setLoudnessLeveling(enabled: Boolean) = onMain {
         dspProcessor.setLoudnessLeveling(enabled)
         dspPrefs.edit().putBoolean("dsp_leveling", enabled).apply()
+        persistActiveDeviceProfile()
         mutableDspTelemetry.value = dspProcessor.telemetry()
+    }
+
+    override suspend fun setStreamCacheLimitMb(limitMb: Int) = onMain {
+        val safe = limitMb.coerceIn(0, 4096)
+        streamCacheLimitMb = safe
+        dspPrefs.edit().putInt("stream_cache_limit_mb", safe).apply()
+        mutableStreamCacheStats.value = withContext(Dispatchers.IO) { streamCache.evictIfNeeded() }
+    }
+
+    override suspend fun clearStreamCache() = onMain {
+        mutableStreamCacheStats.value = withContext(Dispatchers.IO) { streamCache.clear() }
+    }
+
+    override fun updateAvrcpLyricLine(lyricLine: String?) {
+        avrcpLyricLine.value = lyricLine?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    override fun exportDeviceEqProfilesJson(): String = deviceProfileStore.exportJson()
+
+    override fun importDeviceEqProfilesJson(rawJson: String) {
+        deviceProfileStore.importJson(rawJson)
     }
 
     override suspend fun setCrossfadeSeconds(seconds: Int) = onMain {
@@ -440,24 +581,33 @@ internal class MediaPlayer @Inject constructor(
         publish()
     }
 
-    private fun applyCrossfadeEnvelope(posMs: Long, durMs: Long) {
+    private fun applyVolumeEnvelope(posMs: Long, durMs: Long) {
         val fadeMs = crossfadeSeconds * 1000L
-        if (fadeMs <= 0L || durMs < fadeMs * 2L + 4000L || engine.repeatMode == Player.REPEAT_MODE_ONE) {
-            if (engine.volume != 1f) engine.volume = 1f
-            return
-        }
-        val remainingMs = durMs - posMs
-        val targetVol = when {
-            remainingMs in 0L..fadeMs -> {
-                val progress = 1.0 - (remainingMs.toDouble() / fadeMs.toDouble())
-                (0.5 * (1.0 + cos(PI * progress))).toFloat().coerceIn(0.04f, 1f)
+        val crossfadeVol = if (fadeMs > 0L && durMs >= fadeMs * 2L + 4000L && engine.repeatMode != Player.REPEAT_MODE_ONE) {
+            val remainingMs = durMs - posMs
+            when {
+                remainingMs in 0L..fadeMs -> {
+                    val progress = 1.0 - (remainingMs.toDouble() / fadeMs.toDouble())
+                    (0.5 * (1.0 + cos(PI * progress))).toFloat().coerceIn(0.04f, 1f)
+                }
+                posMs in 0L..fadeMs -> {
+                    val progress = posMs.toDouble() / fadeMs.toDouble()
+                    (0.5 * (1.0 - cos(PI * progress))).toFloat().coerceIn(0.08f, 1f)
+                }
+                else -> 1f
             }
-            posMs in 0L..fadeMs -> {
-                val progress = posMs.toDouble() / fadeMs.toDouble()
-                (0.5 * (1.0 - cos(PI * progress))).toFloat().coerceIn(0.08f, 1f)
+        } else 1f
+
+        // Smooth 15s cosine fade-out for sleep countdown or final track/episode stop
+        val sleepVol = when {
+            deadline != null -> SleepFadeCurve.volumeMultiplier(remaining() ?: Long.MAX_VALUE)
+            (sleepEndOfTrack || sleepEpisodesRemaining == 1) && durMs > 20_000L -> {
+                SleepFadeCurve.volumeMultiplier((durMs - posMs).coerceAtLeast(0L))
             }
             else -> 1f
         }
+
+        val targetVol = (crossfadeVol * sleepVol).coerceIn(0.02f, 1f)
         if (kotlin.math.abs(engine.volume - targetVol) > 0.012f) {
             engine.volume = targetVol
         }
@@ -468,6 +618,8 @@ internal class MediaPlayer @Inject constructor(
         if (durationMs != null) {
             sleepEndOfTrack = false
             sleepEpisodesRemaining = 0
+        } else {
+            engine.volume = 1f
         }
         deadline = durationMs?.let { SystemClock.elapsedRealtime() + it }
         publish()
@@ -476,7 +628,7 @@ internal class MediaPlayer @Inject constructor(
     override suspend fun setSleepEndOfTrack(enabled: Boolean) = onMain {
         sleepEndOfTrack = enabled
         sleepEpisodesRemaining = if (enabled) 1 else 0
-        if (enabled) deadline = null
+        if (enabled) deadline = null else engine.volume = 1f
         publish()
     }
 
@@ -484,15 +636,48 @@ internal class MediaPlayer @Inject constructor(
         val safe = count.coerceIn(0, 10)
         sleepEpisodesRemaining = safe
         sleepEndOfTrack = safe == 1
-        if (safe > 0) deadline = null
+        if (safe > 0) deadline = null else engine.volume = 1f
         publish()
     }
 
     override fun onPlayerError(error: PlaybackException) {
         val cause = generateSequence(error.cause) { it.cause }.filterIsInstance<OnduneException>().firstOrNull()
+        val isTransientNetwork = cause == null && (
+            generateSequence(error.cause) { it.cause }.any { it is HttpDataSource.HttpDataSourceException } ||
+                error.errorCode in setOf(
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                )
+            )
+        if (isTransientNetwork && transientRetryCount < 2 && queueContext != null && engine.mediaItemCount > 0) {
+            val attempt = ++transientRetryCount
+            val resumePos = engine.currentPosition.coerceAtLeast(0L)
+            val resumeIdx = engine.currentMediaItemIndex.coerceIn(0, engine.mediaItemCount - 1)
+            val shouldPlay = engine.playWhenReady
+            retryJob?.cancel()
+            retryJob = scope.launch {
+                delay(800L * attempt)
+                if (queueContext != null && engine.mediaItemCount > resumeIdx) {
+                    this@MediaPlayer.error = null
+                    engine.seekTo(resumeIdx, resumePos)
+                    engine.prepare()
+                    engine.playWhenReady = shouldPlay
+                    publish()
+                }
+            }
+            return
+        }
         this.error = cause?.let { PlaybackFailure(it.kind, it.message.orEmpty()) }
             ?: PlaybackFailure(FailureKind.DEVICE, "播放失败 (${error.errorCodeName})")
         publish()
+    }
+
+    override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_READY) {
+            transientRetryCount = 0
+        }
     }
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -505,6 +690,7 @@ internal class MediaPlayer @Inject constructor(
                 sleepEndOfTrack = left == 1
                 if (left <= 0) {
                     engine.pause()
+                    engine.volume = 1f
                 }
                 publish()
             }
@@ -536,6 +722,12 @@ internal class MediaPlayer @Inject constructor(
                     quality = selected,
                     resolver = resolver,
                     client = http,
+                    streamCache = streamCache,
+                    onCacheUpdated = {
+                        scope.launch(Dispatchers.IO) {
+                            mutableStreamCacheStats.value = streamCache.stats()
+                        }
+                    },
                     onFallbackResolved = { mid, fallback ->
                         if (fallback != null) {
                             fallbackSourceByMid[mid] = fallback
@@ -554,6 +746,16 @@ internal class MediaPlayer @Inject constructor(
         val index = if (engine.mediaItemCount > 0) engine.currentMediaItemIndex else -1
         position.value = if (index >= 0) engine.currentPosition.coerceAtLeast(0) else 0L
         val currentSong = engine.currentMediaItem?.song()
+        if (currentSong != null && currentSong.mid != lastLufsSongMid) {
+            lastLufsSongMid = currentSong.mid
+            val targetLufs = if (currentSong.contentKind == ContentKind.MUSIC) {
+                OnduneDspAudioProcessor.TARGET_LUFS
+            } else {
+                OnduneDspAudioProcessor.SPOKEN_TARGET_LUFS
+            }
+            dspProcessor.setTargetLufs(targetLufs)
+            mutableDspTelemetry.value = dspProcessor.telemetry()
+        }
         mutableState.value = PlaybackState(
             currentSong, engine.isPlaying, engine.playbackState == Player.STATE_BUFFERING,
             position.value, duration(), queue(), index,
@@ -567,6 +769,9 @@ internal class MediaPlayer @Inject constructor(
             activeFallbackSource = currentSong?.mid?.let { fallbackSourceByMid[it] },
             crossfadeSeconds = crossfadeSeconds,
             headphoneAutoResume = headphoneAutoResume,
+            activeAudioDeviceName = activeDeviceName,
+            activeAutoEqId = activeAutoEqId,
+            deviceEqMemoryEnabled = deviceEqMemoryEnabled,
         )
     }
 

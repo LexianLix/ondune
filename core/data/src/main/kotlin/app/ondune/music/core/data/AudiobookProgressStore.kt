@@ -105,4 +105,11 @@ internal class AudiobookProgressStore @Inject constructor(
             persist(next)
         }
     }
+
+    suspend fun mergeAll(incoming: Map<String, AudiobookProgress>) = lock.withLock {
+        if (incoming.isEmpty()) return@withLock
+        val merged = OnduneBackupCodec.mergeAudiobookProgress(_progress.value, incoming)
+        _progress.value = merged
+        persist(merged)
+    }
 }

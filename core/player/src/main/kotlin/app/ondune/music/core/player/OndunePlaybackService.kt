@@ -3,6 +3,8 @@ package app.ondune.music.core.player
 import android.app.PendingIntent
 import android.os.Bundle
 import androidx.annotation.OptIn
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -23,10 +25,57 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
+
+/**
+ * Zero-glitch ForwardingPlayer that injects live synced lyrics into [MediaMetadata]
+ * for Bluetooth AVRCP car dashboards and smartwatches without ever interrupting ExoPlayer audio.
+ */
+@OptIn(UnstableApi::class)
+private class AvrcpMetadataForwardingPlayer(player: Player) : ForwardingPlayer(player) {
+    private val listeners = CopyOnWriteArrayList<Player.Listener>()
+    @Volatile
+    private var overrideLyric: String? = null
+
+    fun setLyricLine(line: String?) {
+        val clean = line?.trim()?.takeIf { it.isNotEmpty() }
+        if (clean == overrideLyric) return
+        overrideLyric = clean
+        val updated = mediaMetadata
+        for (l in listeners) {
+            runCatching { l.onMediaMetadataChanged(updated) }
+        }
+    }
+
+    override fun addListener(listener: Player.Listener) {
+        listeners.addIfAbsent(listener)
+        super.addListener(listener)
+    }
+
+    override fun removeListener(listener: Player.Listener) {
+        listeners.remove(listener)
+        super.removeListener(listener)
+    }
+
+    override fun getMediaMetadata(): MediaMetadata {
+        val base = super.getMediaMetadata()
+        val lyric = overrideLyric
+        if (lyric.isNullOrBlank() || !isPlaying) return base
+        val origTitle = base.title?.toString().orEmpty()
+        val origArtist = base.artist?.toString().orEmpty()
+        val combinedArtist = listOf(origTitle, origArtist).filter { it.isNotBlank() }.joinToString(" - ")
+        return base.buildUpon()
+            .setTitle(lyric)
+            .setDisplayTitle(lyric)
+            .setArtist(combinedArtist.ifBlank { origArtist })
+            .build()
+    }
+}
 
 @AndroidEntryPoint
 @OptIn(UnstableApi::class)
@@ -40,6 +89,7 @@ class OndunePlaybackService : MediaSessionService() {
     @Inject lateinit var libraryRepository: LibraryRepository
 
     private lateinit var session: MediaSession
+    private lateinit var avrcpPlayer: AvrcpMetadataForwardingPlayer
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var localLikedMap = mutableMapOf<String, Boolean>()
 
@@ -48,8 +98,9 @@ class OndunePlaybackService : MediaSessionService() {
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         val modeCmd = SessionCommand(CMD_CYCLE_MODE, Bundle.EMPTY)
         val likeCmd = SessionCommand(CMD_TOGGLE_LIKE, Bundle.EMPTY)
+        avrcpPlayer = AvrcpMetadataForwardingPlayer(controller.engine)
 
-        session = MediaSession.Builder(this, controller.engine).apply {
+        session = MediaSession.Builder(this, avrcpPlayer).apply {
             if (launch != null) setSessionActivity(
                 PendingIntent.getActivity(this@OndunePlaybackService, 0, launch, PendingIntent.FLAG_IMMUTABLE)
             )
@@ -127,6 +178,17 @@ class OndunePlaybackService : MediaSessionService() {
                 .map { Triple(it.song?.mid, it.repeatMode, it.shuffle) }
                 .distinctUntilChanged()
                 .collect { refreshCustomLayout() }
+        }
+
+        serviceScope.launch {
+            combine(
+                controller.avrcpLyricLine,
+                controller.state.map { it.isPlaying to it.song?.mid }.distinctUntilChanged(),
+            ) { lyric, (playing, _) ->
+                if (playing) lyric else null
+            }.distinctUntilChanged().collect { effectiveLine ->
+                avrcpPlayer.setLyricLine(effectiveLine)
+            }
         }
     }
 

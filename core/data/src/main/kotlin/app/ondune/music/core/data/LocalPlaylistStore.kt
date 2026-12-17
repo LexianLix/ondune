@@ -128,6 +128,13 @@ internal class LocalPlaylistStore @Inject constructor(
 
     fun asPlaylists(): List<Playlist> = _playlists.value.map { it.toPlaylist() }
 
+    suspend fun mergeAll(incoming: List<LocalPlaylist>) = lock.withLock {
+        if (incoming.isEmpty()) return@withLock
+        val merged = OnduneBackupCodec.mergePlaylists(_playlists.value, incoming)
+        _playlists.value = merged
+        persist(merged)
+    }
+
     companion object {
         const val PREFIX = "local_pl_"
         fun isLocalPlaylistId(id: String): Boolean = id.startsWith(PREFIX)

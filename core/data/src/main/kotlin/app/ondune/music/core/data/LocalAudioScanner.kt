@@ -142,6 +142,10 @@ internal class LocalAudioScanner @Inject constructor(
         }
     }
 
+    fun replaceSongs(updated: List<Song>) {
+        _songs.value = updated
+    }
+
     /**
      * Reads sibling .lrc file alongside a local audio file when present.
      */

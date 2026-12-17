@@ -4,18 +4,38 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.runtime.rememberCoroutineScope
+import app.ondune.music.core.data.OnduneBackupSummary
+import app.ondune.music.core.data.WebDavConfig
+import app.ondune.music.core.player.StreamCacheStats
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -1457,6 +1477,10 @@ fun SettingsScreen(
     userSettings: UserSettings,
     uiPrefs: UiPreferencesState,
     dspTelemetry: DspTelemetry,
+    streamCacheStats: StreamCacheStats = StreamCacheStats(),
+    webDavConfig: WebDavConfig = WebDavConfig(),
+    backupBusy: Boolean = false,
+    enrichingLocalAudio: Boolean = false,
     bottomPadding: Dp,
     onBack: () -> Unit,
     onOpenAccount: () -> Unit,
@@ -1464,6 +1488,15 @@ fun SettingsScreen(
     onSetPreferredQuality: (AudioQuality) -> Unit,
     onSetRememberPlayback: (Boolean) -> Unit,
     onToggleLoudnessLeveling: (Boolean) -> Unit,
+    onSetBluetoothLyricsEnabled: (Boolean) -> Unit = {},
+    onSetStreamCacheLimitMb: (Int) -> Unit = {},
+    onClearStreamCache: () -> Unit = {},
+    onEnrichLocalAudio: () -> Unit = {},
+    onBuildBackupJson: suspend () -> Pair<String, OnduneBackupSummary> = { "{}" to OnduneBackupSummary(0, 0, 0, 0, 0L) },
+    onImportBackupJson: (String) -> Unit = {},
+    onSaveWebDavConfig: (WebDavConfig) -> Unit = {},
+    onUploadWebDav: (WebDavConfig) -> Unit = {},
+    onRestoreWebDav: (WebDavConfig) -> Unit = {},
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetMotionQuality: (MotionQuality) -> Unit,
     onSetLyricAlign: (LyricAlignMode) -> Unit,
@@ -1480,7 +1513,57 @@ fun SettingsScreen(
 ) {
     val palette = OnduneColors.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val hasOverlayPermission = Settings.canDrawOverlays(context)
+    val powerManager = remember(context) { context.getSystemService(Context.POWER_SERVICE) as? PowerManager }
+    val ignoringBatteryOpt = remember(powerManager) {
+        runCatching { powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true }.getOrDefault(false)
+    }
+    val appVersionLabel = remember(context) {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            "v${info.versionName ?: "1.0.0"}"
+        }.getOrDefault("v1.0.0")
+    }
+    var showWebDavEditor by remember { mutableStateOf(false) }
+    var davUrl by remember(webDavConfig.serverUrl) { mutableStateOf(webDavConfig.serverUrl) }
+    var davUser by remember(webDavConfig.username) { mutableStateOf(webDavConfig.username) }
+    var davPass by remember(webDavConfig.password) { mutableStateOf(webDavConfig.password) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val (payload, summary) = onBuildBackupJson()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(payload.toByteArray(Charsets.UTF_8))
+                } ?: error("无法写入所选文件")
+                summary
+            }.onSuccess { summary ->
+                onMessage("已导出备份：${summary.playlistCount} 个歌单 · ${summary.podcastCount} 个播客")
+            }.onFailure { err ->
+                onMessage("导出失败：${err.message ?: "请检查存储权限"}")
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: error("无法读取备份文件")
+            }.onSuccess { text ->
+                onImportBackupJson(text)
+            }.onFailure { err ->
+                onMessage("读取失败：${err.message ?: "文件不可访问"}")
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -1609,6 +1692,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.GraphicEq,
                         iconBg = Color(0xFF6366F1),
                         title = "智能响度均衡",
+                        subtitle = "音乐 -14 / 播客听书 -16 LUFS 自动齐平",
                         modifier = Modifier.weight(1f),
                     )
                     LiquidOpticsToggle(
@@ -1616,6 +1700,258 @@ fun SettingsScreen(
                         onCheckedChange = onToggleLoudnessLeveling,
                         accentColor = palette.accent,
                     )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SettingsRowHeader(
+                        icon = Icons.Rounded.BluetoothAudio,
+                        iconBg = Color(0xFF0EA5E9),
+                        title = "蓝牙车载 / 手表歌词推送",
+                        subtitle = "通过 AVRCP 实时同步滚动歌词到车机或手环",
+                        modifier = Modifier.weight(1f),
+                    )
+                    LiquidOpticsToggle(
+                        checked = uiPrefs.bluetoothLyricsEnabled,
+                        onCheckedChange = onSetBluetoothLyricsEnabled,
+                        accentColor = palette.accent,
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .applePressable(pressedScale = 0.98f) {
+                            if (ignoringBatteryOpt) {
+                                onMessage("已开启后台防杀白名单，锁屏听歌更稳定")
+                            } else {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                            Uri.parse("package:${context.packageName}"),
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }.onFailure {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SettingsRowHeader(
+                        icon = Icons.Rounded.BatteryChargingFull,
+                        iconBg = Color(0xFF22C55E),
+                        title = "后台防杀保活优化",
+                        subtitle = if (ignoringBatteryOpt) "已加入电池白名单 · 后台稳如磐石" else "点击授予忽略电池优化，防止锁屏断流",
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary)
+                }
+            }
+        }
+
+        // Section 2.5: Smart Stream Cache, Local Enrichment & Zero-Loss Backup / WebDAV
+        item {
+            val usedMb = streamCacheStats.usedBytes / (1024f * 1024f)
+            val limitMb = (streamCacheStats.limitBytes / (1024L * 1024L)).toInt()
+            SettingsGroupContainer(header = "缓存、本地曲库与云端备份") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SettingsRowHeader(
+                        icon = Icons.Rounded.Storage,
+                        iconBg = Color(0xFF8B5CF6),
+                        title = "边听边存 (LRU 智能缓存)",
+                        subtitle = String.format(Locale.US, "已缓存 %.1f MB · %d 首（地铁弱网秒开）", usedMb, streamCacheStats.fileCount),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (streamCacheStats.fileCount > 0) {
+                        TextButton(
+                            onClick = onClearStreamCache,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("清空")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(0 to "关闭", 512 to "512M", 1024 to "1 GB", 2048 to "2 GB").forEach { (mb, label) ->
+                        SettingsSegmentChip(
+                            label = label,
+                            selected = limitMb == mb,
+                            onClick = { onSetStreamCacheLimitMb(mb) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .applePressable(pressedScale = 0.98f) { if (!enrichingLocalAudio) onEnrichLocalAudio() }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SettingsRowHeader(
+                        icon = Icons.Rounded.AutoFixHigh,
+                        iconBg = Color(0xFFF59E0B),
+                        title = "自动补全本地歌曲封面与歌词",
+                        subtitle = if (enrichingLocalAudio) "正在智能匹配高清封面与同步歌词…" else "为本地 FLAC / MP3 匹配高清封面与 LRC 歌词",
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (enrichingLocalAudio) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp), color = palette.accent)
+                    } else {
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = palette.textTertiary)
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(12.dp))
+
+                SettingsRowHeader(
+                    icon = Icons.Rounded.SaveAlt,
+                    iconBg = Color(0xFF14B8A6),
+                    title = "零丢失 .ondune 数据备份",
+                    subtitle = "完整备份自建歌单、播客订阅、听书进度、EQ 与设备音效",
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                            exportBackupLauncher.launch("ondune-backup-$stamp.ondune")
+                        },
+                        enabled = !backupBusy,
+                        shape = RoundedCornerShape(13.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("导出备份")
+                    }
+                    OutlinedButton(
+                        onClick = { importBackupLauncher.launch(arrayOf("*/*")) },
+                        enabled = !backupBusy,
+                        shape = RoundedCornerShape(13.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("导入恢复")
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .applePressable(pressedScale = 0.98f) { showWebDavEditor = !showWebDavEditor }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SettingsRowHeader(
+                        icon = Icons.Rounded.CloudQueue,
+                        iconBg = Color(0xFF3B82F6),
+                        title = "WebDAV 云端同步",
+                        subtitle = if (webDavConfig.isConfigured) "已配置 · 支持坚果云 / Alist / Nextcloud" else "点击配置个人网盘，换机一键还原",
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = if (showWebDavEditor) "收起" else "配置",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.accent,
+                    )
+                }
+
+                if (showWebDavEditor) {
+                    Spacer(Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = davUrl,
+                            onValueChange = { davUrl = it },
+                            placeholder = { Text("https://dav.jianguoyun.com/dav/") },
+                            label = { Text("WebDAV 服务器地址") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(13.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = davUser,
+                            onValueChange = { davUser = it },
+                            label = { Text("账号 / 邮箱") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(13.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = davPass,
+                            onValueChange = { davPass = it },
+                            label = { Text("应用专用密码（加密存储）") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(13.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        val draft = WebDavConfig(serverUrl = davUrl.trim(), username = davUser.trim(), password = davPass)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { onUploadWebDav(draft) },
+                                enabled = !backupBusy && draft.isConfigured,
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                shape = RoundedCornerShape(13.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("上传云端", color = Color.White)
+                            }
+                            OutlinedButton(
+                                onClick = { onRestoreWebDav(draft) },
+                                enabled = !backupBusy && draft.isConfigured,
+                                shape = RoundedCornerShape(13.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("云端恢复")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1794,7 +2130,7 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "v0.8.1",
+                        text = "$appVersionLabel 稳定版",
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.textSecondary,
                     )

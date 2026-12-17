@@ -7,8 +7,8 @@ plugins {
 }
 
 val releaseKeystore = providers.environmentVariable("ONDUNE_KEYSTORE_FILE").orNull
-val releaseVersionName = providers.environmentVariable("ONDUNE_VERSION_NAME").orElse("0.11.0-beta.1")
-val releaseVersionCode = providers.environmentVariable("ONDUNE_VERSION_CODE").orElse("16")
+val releaseVersionName = providers.environmentVariable("ONDUNE_VERSION_NAME").orElse("1.0.0")
+val releaseVersionCode = providers.environmentVariable("ONDUNE_VERSION_CODE").orElse("17")
 
 android {
     namespace = "app.ondune.music"
@@ -75,6 +75,7 @@ dependencies {
     implementation(libs.haze.core)
     implementation(libs.haze.materials)
     implementation(libs.palette)
+    implementation(libs.profileinstaller)
     implementation(libs.zxing.core)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)

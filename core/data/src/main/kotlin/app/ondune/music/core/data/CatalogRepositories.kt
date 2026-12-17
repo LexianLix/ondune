@@ -32,6 +32,7 @@ internal class CatalogRepositories @Inject constructor(
     private val multiAccount: MultiPlatformAccountHub,
     private val localPlaylists: LocalPlaylistStore,
     private val localAudioScanner: LocalAudioScanner,
+    private val localTrackEnricher: LocalTrackEnricher,
     private val podcastStore: PodcastSubscriptionStore,
 ) : BrowseRepository, SearchRepository, HomeRepository, SongDetailRepository, LibraryRepository {
     private val mocked get() = settings.useMockData.value
@@ -311,12 +312,28 @@ internal class CatalogRepositories @Inject constructor(
         if (song.contentKind != ContentKind.MUSIC) return LyricData(emptyList())
         if (song.source == AudioSource.LOCAL || LocalAudioScanner.isLocalId(song.mid)) {
             localAudioScanner.readSiblingLyrics(song)?.let { return it }
-            val query = "${song.title} ${song.artists.firstOrNull()?.name.orEmpty()}".trim()
+            localTrackEnricher.readCachedLyrics(song.mid)?.let { return it }
+            val cleanArtist = song.artists.firstOrNull()?.name
+                ?.takeUnless { it == "本地歌手" || it.equals("<unknown>", true) }
+                .orEmpty()
+            val query = "${song.title} $cleanArtist".trim()
             val neSong = runCatching {
                 netEaseApi.search(query, SearchType.SONG, 1, 1, multiAccount.currentNetEaseCookie()).songs.firstOrNull()
             }.getOrNull()
             if (neSong != null) {
-                return netEaseApi.lyrics(NetEaseApi.parseId(neSong.mid) ?: neSong.id, multiAccount.currentNetEaseCookie())
+                val data = netEaseApi.lyrics(NetEaseApi.parseId(neSong.mid) ?: neSong.id, multiAccount.currentNetEaseCookie())
+                if (data.lines.isNotEmpty()) {
+                    localTrackEnricher.saveCachedLyrics(song.mid, data)
+                    return data
+                }
+            }
+            val qqSong = runCatching { remote.search(query, SearchType.SONG, 1, 1).songs.firstOrNull() }.getOrNull()
+            if (qqSong != null) {
+                val data = runCatching { remote.lyrics(qqSong) }.getOrNull()
+                if (data != null && data.lines.isNotEmpty()) {
+                    localTrackEnricher.saveCachedLyrics(song.mid, data)
+                    return data
+                }
             }
             return LyricData(emptyList())
         }

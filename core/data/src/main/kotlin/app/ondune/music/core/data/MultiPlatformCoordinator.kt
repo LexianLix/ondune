@@ -32,6 +32,7 @@ internal class MultiPlatformCoordinator @Inject constructor(
     private val hub: MultiPlatformAccountHub,
     private val localStore: LocalPlaylistStore,
     private val localAudioScanner: LocalAudioScanner,
+    private val localTrackEnricher: LocalTrackEnricher,
     private val podcastStore: PodcastSubscriptionStore,
     private val progressStore: AudiobookProgressStore,
     private val shareLinkParser: ShareLinkParser,
@@ -75,7 +76,20 @@ internal class MultiPlatformCoordinator @Inject constructor(
         hub.loginSubsonic(serverUrl, username, password)
     override suspend fun signOutSubsonic() = hub.signOutSubsonic()
 
-    override suspend fun scanLocalAudio(): List<Song> = localAudioScanner.scan()
+    override suspend fun scanLocalAudio(): List<Song> {
+        val raw = localAudioScanner.scan()
+        val enriched = localTrackEnricher.applyCachedEnrichment(raw)
+        if (enriched != raw) localAudioScanner.replaceSongs(enriched)
+        return enriched
+    }
+
+    override suspend fun enrichLocalAudio(): Int {
+        val current = localAudioScanner.songs.value.ifEmpty { localAudioScanner.scan() }
+        if (current.isEmpty()) return 0
+        val (count, enriched) = localTrackEnricher.enrichTracks(current)
+        localAudioScanner.replaceSongs(enriched)
+        return count
+    }
 
     override suspend fun subsonicRandomSongs(size: Int): List<Song> {
         val session = hub.currentSubsonicSession() ?: return emptyList()

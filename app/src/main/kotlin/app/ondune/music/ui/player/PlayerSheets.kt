@@ -80,6 +80,7 @@ import app.ondune.music.core.model.AudioQuality
 import app.ondune.music.core.model.PlaybackState
 import app.ondune.music.core.model.Playlist
 import app.ondune.music.core.model.Song
+import app.ondune.music.core.player.AutoEqCatalog
 import app.ondune.music.core.player.DspTelemetry
 import app.ondune.music.core.player.EqualizerPreset
 import app.ondune.music.ui.graphics.ElasticEqFader
@@ -430,6 +431,8 @@ fun AudioFxSheet(
     onSelectSleepTimer: (Long?) -> Unit,
     onSelectEqualizer: (Int?) -> Unit,
     onUpdateCustomEqGains: (List<Float>) -> Unit = {},
+    onSelectAutoEq: (String?) -> Unit = {},
+    onToggleDeviceEqMemory: (Boolean) -> Unit = {},
     onToggleLoudnessLeveling: (Boolean) -> Unit,
     onSelectCrossfadeSeconds: (Int) -> Unit = {},
     onToggleHeadphoneAutoResume: (Boolean) -> Unit = {},
@@ -446,8 +449,13 @@ fun AudioFxSheet(
     var showCustomEq by remember(playback.equalizerPreset) {
         mutableStateOf(playback.equalizerPreset == OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID)
     }
+    var showAllAutoEq by remember { mutableStateOf(false) }
+    var autoEqQuery by remember { mutableStateOf("") }
     var localGains by remember(customEqGains) {
         mutableStateOf(if (customEqGains.size == 10) customEqGains else List(10) { 0f })
+    }
+    val suggestedAutoEq = remember(playback.activeAudioDeviceName) {
+        AutoEqCatalog.autoMatchDeviceName(playback.activeAudioDeviceName)
     }
 
     ModalBottomSheet(
@@ -502,7 +510,7 @@ fun AudioFxSheet(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
-                        text = "智能响度均衡 (LUFS -14 dB)",
+                        text = "智能响度均衡 (LUFS ${dspTelemetry.targetLufs.toInt()} dB)",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = palette.textPrimary,
                     )
@@ -511,7 +519,7 @@ fun AudioFxSheet(
                             val gainSign = if (dspTelemetry.appliedGainDb >= 0f) "+" else ""
                             "实时 ${String.format(Locale.US, "%.1f", dspTelemetry.measuredLufs)} LUFS · 补偿 $gainSign${String.format(Locale.US, "%.1f", dspTelemetry.appliedGainDb)} dB"
                         } else {
-                            "自动平衡不同曲目音量落差，切歌不刺耳"
+                            "自动平衡不同曲目音量落差（音乐 -14 / 播客听书 -16 LUFS）"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (dspTelemetry.loudnessLeveling) palette.accent else palette.textSecondary,
@@ -520,6 +528,44 @@ fun AudioFxSheet(
                 LiquidOpticsToggle(
                     checked = dspTelemetry.loudnessLeveling,
                     onCheckedChange = onToggleLoudnessLeveling,
+                    accentColor = palette.accent,
+                )
+            }
+
+            // Per-Bluetooth / Audio Output Device EQ Auto-Memory
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.surfaceElevated)
+                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "当前设备独立音效记忆 · ${playback.activeAudioDeviceName}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (playback.deviceEqMemoryEnabled) {
+                            val activeEqName = AutoEqCatalog.findById(playback.activeAutoEqId)?.displayName
+                            if (activeEqName != null) "已绑定 AutoEQ：$activeEqName，重连自动切换"
+                            else "自动记住每副蓝牙耳机 / 扬声器的专属 EQ 与响度设置"
+                        } else {
+                            "已关闭，所有输出设备共用同一套音效"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (playback.deviceEqMemoryEnabled) palette.accent else palette.textSecondary,
+                    )
+                }
+                LiquidOpticsToggle(
+                    checked = playback.deviceEqMemoryEnabled,
+                    onCheckedChange = onToggleDeviceEqMemory,
                     accentColor = palette.accent,
                 )
             }
@@ -607,6 +653,71 @@ fun AudioFxSheet(
                             label = mode.label,
                             active = audioReactiveMode == mode,
                             onClick = { onSelectAudioReactiveMode(mode) },
+                        )
+                    }
+                }
+            }
+
+            // AutoEQ Headphone Calibration (Harman Target 10-Band)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("AutoEQ 耳机频响校准", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                    TextButton(
+                        onClick = { showAllAutoEq = !showAllAutoEq },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text(
+                            text = if (showAllAutoEq) "收起列表" else "全部 ${AutoEqCatalog.profiles.size} 款耳机",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.accent,
+                        )
+                    }
+                }
+                if (suggestedAutoEq != null && playback.activeAutoEqId != suggestedAutoEq.id) {
+                    SheetOptionChip(
+                        label = "一键匹配当前耳机：${suggestedAutoEq.displayName}",
+                        active = true,
+                        onClick = {
+                            localGains = suggestedAutoEq.gainsDb
+                            onSelectAutoEq(suggestedAutoEq.id)
+                        },
+                    )
+                }
+                if (showAllAutoEq) {
+                    OutlinedTextField(
+                        value = autoEqQuery,
+                        onValueChange = { autoEqQuery = it },
+                        placeholder = { Text("搜索品牌或型号（如 AirPods / Sony / 水月雨 / HD650）") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                val visibleProfiles = remember(showAllAutoEq, autoEqQuery) {
+                    if (showAllAutoEq) AutoEqCatalog.search(autoEqQuery)
+                    else AutoEqCatalog.profiles.take(7)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (playback.activeAutoEqId != null) {
+                        SheetOptionChip(
+                            label = "关闭校准",
+                            active = false,
+                            onClick = { onSelectAutoEq(null) },
+                        )
+                    }
+                    visibleProfiles.forEach { profile ->
+                        val active = playback.activeAutoEqId == profile.id
+                        SheetOptionChip(
+                            label = profile.displayName,
+                            active = active,
+                            onClick = {
+                                localGains = profile.gainsDb
+                                onSelectAutoEq(if (active) null else profile.id)
+                            },
                         )
                     }
                 }
@@ -780,10 +891,10 @@ fun AudioFxSheet(
                 else -> 0
             }
             val sleepLabel = when {
-                epsLeft > 0 -> "睡眠定时 · 播完 $epsLeft 集后停止"
-                playback.sleepEndOfTrack -> "睡眠定时 · 本集播完后停止"
-                remain != null -> "睡眠定时 · 剩余 ${formatDurationMs(remain)}"
-                else -> "睡眠定时 · 拨动旋钮设定"
+                epsLeft > 0 -> "睡眠定时 · 播完 $epsLeft 集后淡出停止"
+                playback.sleepEndOfTrack -> "睡眠定时 · 本集播完前 15 秒平滑淡出"
+                remain != null -> "睡眠定时 · 剩余 ${formatDurationMs(remain)}（15 秒平滑淡出）"
+                else -> "睡眠定时 · 拨动旋钮设定（支持 15 秒淡出）"
             }
             HapticRotaryDial(
                 steps = sleepModes.map { it.first },

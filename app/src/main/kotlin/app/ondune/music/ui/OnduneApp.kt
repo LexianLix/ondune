@@ -160,6 +160,10 @@ fun OnduneApp(
     val playback by appViewModel.playbackState.collectAsStateWithLifecycle()
     val dspTelemetry by appViewModel.dspTelemetry.collectAsStateWithLifecycle()
     val customEqGains by appViewModel.customEqGains.collectAsStateWithLifecycle()
+    val streamCacheStats by appViewModel.streamCacheStats.collectAsStateWithLifecycle()
+    val webDavConfig by appViewModel.webDavConfig.collectAsStateWithLifecycle()
+    val backupBusy by appViewModel.backupBusy.collectAsStateWithLifecycle()
+    val enrichingLocalAudio by appViewModel.enrichingLocalAudio.collectAsStateWithLifecycle()
     val appAudioEnergy by appViewModel.audioEnergy.collectAsStateWithLifecycle()
     val updateState by appViewModel.updateState.collectAsStateWithLifecycle()
     val shelfSongs by appViewModel.shelfSongs.collectAsStateWithLifecycle()
@@ -518,6 +522,10 @@ fun OnduneApp(
                         userSettings = userSettings,
                         uiPrefs = uiPrefs,
                         dspTelemetry = dspTelemetry,
+                        streamCacheStats = streamCacheStats,
+                        webDavConfig = webDavConfig,
+                        backupBusy = backupBusy,
+                        enrichingLocalAudio = enrichingLocalAudio,
                         bottomPadding = contentBottomPadding,
                         onBack = { navController.popBackStack() },
                         onOpenAccount = { navController.navigate("account") },
@@ -525,6 +533,15 @@ fun OnduneApp(
                         onSetPreferredQuality = appViewModel::setPreferredQuality,
                         onSetRememberPlayback = appViewModel::setRememberPlayback,
                         onToggleLoudnessLeveling = appViewModel::setLoudnessLeveling,
+                        onSetBluetoothLyricsEnabled = appViewModel::setBluetoothLyricsEnabled,
+                        onSetStreamCacheLimitMb = appViewModel::setStreamCacheLimitMb,
+                        onClearStreamCache = appViewModel::clearStreamCache,
+                        onEnrichLocalAudio = appViewModel::enrichLocalAudio,
+                        onBuildBackupJson = appViewModel::buildBackupJson,
+                        onImportBackupJson = appViewModel::importBackupJson,
+                        onSaveWebDavConfig = appViewModel::saveWebDavConfig,
+                        onUploadWebDav = appViewModel::uploadBackupToWebDav,
+                        onRestoreWebDav = appViewModel::restoreBackupFromWebDav,
                         onSetThemeMode = appViewModel::setThemeMode,
                         onSetMotionQuality = appViewModel::setMotionQuality,
                         onSetLyricAlign = appViewModel::setLyricAlign,
@@ -794,6 +811,8 @@ fun OnduneApp(
                 onSelectSleepTimer = appViewModel::setSleepTimer,
                 onSelectEqualizer = appViewModel::setEqualizerPreset,
                 onUpdateCustomEqGains = appViewModel::setCustomEqualizerGains,
+                onSelectAutoEq = appViewModel::applyAutoEqProfile,
+                onToggleDeviceEqMemory = appViewModel::setDeviceEqMemoryEnabled,
                 onToggleLoudnessLeveling = appViewModel::setLoudnessLeveling,
                 onSelectCrossfadeSeconds = appViewModel::setCrossfadeSeconds,
                 onToggleHeadphoneAutoResume = appViewModel::setHeadphoneAutoResume,

@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
 }
@@ -19,6 +20,7 @@ dependencies {
     api(libs.coroutines.core)
     implementation(project(":core:data"))
     implementation(libs.coroutines.android)
+    implementation(libs.serialization.json)
     implementation(libs.hilt)
     implementation(libs.media3.exoplayer)
     api(libs.media3.session)

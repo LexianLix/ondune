@@ -428,13 +428,13 @@ fun AppleLyricsView(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (hasTranslation) {
+                        LyricToolbarPill(label = "译", active = showTranslation, onClick = onToggleTranslation)
+                    }
+                    if (hasRomanization) {
+                        LyricToolbarPill(label = "音", active = showRomanization, onClick = onToggleRomanization)
+                    }
                     if (showTools) {
-                        if (hasTranslation) {
-                            LyricToolbarPill(label = "译", active = showTranslation, onClick = onToggleTranslation)
-                        }
-                        if (hasRomanization) {
-                            LyricToolbarPill(label = "音", active = showRomanization, onClick = onToggleRomanization)
-                        }
                         LyricToolbarPill(label = lyricAlign.label, active = lyricAlign == LyricAlignMode.CENTER, onClick = onCycleAlign)
                         LyricToolbarPill(label = lyricFontScale.label, active = lyricFontScale != LyricFontScale.NORMAL, onClick = onCycleFontScale)
                         LyricToolbarPill(

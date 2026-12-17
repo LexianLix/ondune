@@ -35,6 +35,9 @@ data class PlaybackState(
     val activeFallbackSource: AudioSource? = null,
     val crossfadeSeconds: Int = 0,
     val headphoneAutoResume: Boolean = false,
+    val activeAudioDeviceName: String = "扬声器",
+    val activeAutoEqId: String? = null,
+    val deviceEqMemoryEnabled: Boolean = true,
 )
 
 data class PlaybackFailure(val kind: FailureKind, val detail: String)

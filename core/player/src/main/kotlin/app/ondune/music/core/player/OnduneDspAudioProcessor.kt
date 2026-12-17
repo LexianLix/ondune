@@ -45,6 +45,7 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
 
     companion object {
         const val TARGET_LUFS = -14.0
+        const val SPOKEN_TARGET_LUFS = -16.0
         private const val MIN_GAIN_DB = -12.0
         private const val MAX_GAIN_DB = 9.0
         private const val LIMITER_CEILING = 0.96605088 // -0.3 dBFS
@@ -230,6 +231,9 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
     private var desiredLeveling: Boolean = false
 
     @Volatile
+    private var desiredTargetLufs: Double = TARGET_LUFS
+
+    @Volatile
     private var latestTelemetry: DspTelemetry = DspTelemetry()
 
     @Volatile
@@ -290,6 +294,13 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
         desiredLeveling = enabled
         publishTelemetry()
     }
+
+    fun setTargetLufs(targetLufs: Double) {
+        desiredTargetLufs = targetLufs.coerceIn(-23.0, -9.0)
+        publishTelemetry()
+    }
+
+    fun currentTargetLufs(): Double = desiredTargetLufs
 
     fun currentPresetId(): Int? = desiredPresetId
     fun isLoudnessLevelingEnabled(): Boolean = desiredLeveling
@@ -449,7 +460,7 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
                 meanSquarePower += powerAlpha * (avgChPower - meanSquarePower)
                 if (meanSquarePower > 1e-6) {
                     val lufs = -0.691 + 10.0 * log10(meanSquarePower)
-                    val desiredGain = (TARGET_LUFS - lufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
+                    val desiredGain = (desiredTargetLufs - lufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
                     val alpha = if (desiredGain < currentAgcGainDb) attackAlpha else releaseAlpha
                     currentAgcGainDb += alpha * (desiredGain - currentAgcGainDb)
                 }
@@ -571,7 +582,7 @@ class OnduneDspAudioProcessor : BaseAudioProcessor() {
             presetName = pName,
             loudnessLeveling = desiredLeveling,
             measuredLufs = lufs.coerceIn(-48f, 0f),
-            targetLufs = TARGET_LUFS.toFloat(),
+            targetLufs = desiredTargetLufs.toFloat(),
             appliedGainDb = if (desiredLeveling) currentAgcGainDb.toFloat() else 0f,
             bitPerfectPassthrough = desiredPresetId == null && !desiredLeveling,
             audioEnergy = latestEnergy,

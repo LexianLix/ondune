@@ -75,6 +75,9 @@ internal interface OnduneDao {
     @Query("SELECT offsetMs FROM lyric_offsets WHERE mid = :mid")
     fun offset(mid: String): Flow<Long?>
 
+    @Query("SELECT * FROM lyric_offsets")
+    suspend fun allOffsets(): List<OffsetRow>
+
     @Upsert suspend fun putOffset(row: OffsetRow)
 
     @Query("SELECT * FROM downloads WHERE account = :account ORDER BY id")

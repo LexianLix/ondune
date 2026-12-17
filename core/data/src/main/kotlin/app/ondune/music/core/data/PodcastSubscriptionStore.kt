@@ -72,4 +72,11 @@ internal class PodcastSubscriptionStore @Inject constructor(
     }
 
     fun findById(id: String): PodcastFeed? = _feeds.value.firstOrNull { it.id == id }
+
+    suspend fun mergeAll(incoming: List<PodcastFeed>) = lock.withLock {
+        if (incoming.isEmpty()) return@withLock
+        val merged = OnduneBackupCodec.mergePodcasts(_feeds.value, incoming)
+        _feeds.value = merged
+        persist(merged)
+    }
 }

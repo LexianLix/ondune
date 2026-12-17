@@ -87,4 +87,5 @@ internal interface RepositoryBindings {
     @Binds fun history(repository: RoomHistory): PlaybackHistory
     @Binds fun downloads(repository: EncryptedDownloads): DownloadRepository
     @Binds fun streams(resolver: MediaAccess): PlaybackStreamResolver
+    @Binds fun backup(manager: OnduneBackupManager): BackupRepository
 }

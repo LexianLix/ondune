@@ -68,6 +68,7 @@ data class UiPreferencesState(
     val desktopLyricsStyle: DesktopLyricsStyle = DesktopLyricsStyle.LIQUID_GLASS,
     val desktopLyricsFontSp: Float = 16.5f,
     val desktopLyricsPosY: Float = 0.14f,
+    val bluetoothLyricsEnabled: Boolean = false,
 )
 
 class UiPreferencesStore(private val context: Context) {
@@ -115,7 +116,17 @@ class UiPreferencesStore(private val context: Context) {
             desktopLyricsStyle = dlStyle,
             desktopLyricsFontSp = prefs.getFloat("dl_font_sp", 16.5f).coerceIn(13f, 22f),
             desktopLyricsPosY = prefs.getFloat("dl_pos_y", 0.14f).coerceIn(0.06f, 0.86f),
+            bluetoothLyricsEnabled = prefs.getBoolean("bt_lyrics_enabled", false),
         )
+    }
+
+    fun reload() {
+        _state.value = load()
+    }
+
+    fun setBluetoothLyricsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("bt_lyrics_enabled", enabled).apply()
+        _state.value = _state.value.copy(bluetoothLyricsEnabled = enabled)
     }
 
     fun setThemeMode(mode: AppThemeMode) {

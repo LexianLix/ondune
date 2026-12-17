@@ -75,6 +75,7 @@ interface MultiPlatformRepository {
     suspend fun signOutSubsonic()
 
     suspend fun scanLocalAudio(): List<Song>
+    suspend fun enrichLocalAudio(): Int
     suspend fun subsonicRandomSongs(size: Int = 50): List<Song>
     suspend fun subsonicRecentAlbums(size: Int = 24): List<Album>
     suspend fun subsonicAlbumSongs(albumId: String): List<Song>

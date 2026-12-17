@@ -45,6 +45,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -174,7 +176,7 @@ class DesktopLyricsOverlayManager @Inject constructor(
             }
         }
 
-        // Direct native lyric timeline ticker while attached
+        // Direct native lyric timeline ticker while attached + background Bluetooth AVRCP lyric push
         appScope.launch {
             player.positionMs.collectLatest {
                 val prefs = uiPrefs.state.value
@@ -182,8 +184,43 @@ class DesktopLyricsOverlayManager @Inject constructor(
                     val isPreview = previewUntilMs.value > System.currentTimeMillis()
                     mainHandler.post { updateDisplayedLine(prefs, isPreview) }
                 }
+                syncBluetoothAvrcpLyric(prefs)
             }
         }
+        appScope.launch {
+            combine(
+                uiPrefs.state.map { it.bluetoothLyricsEnabled }.distinctUntilChanged(),
+                player.state.map { it.isPlaying to it.song?.mid }.distinctUntilChanged(),
+            ) { enabled, (playing, _) ->
+                enabled && playing
+            }.distinctUntilChanged().collect { active ->
+                if (!active) {
+                    player.updateAvrcpLyricLine(null)
+                } else {
+                    syncBluetoothAvrcpLyric(uiPrefs.state.value)
+                }
+            }
+        }
+    }
+
+    private fun syncBluetoothAvrcpLyric(prefs: UiPreferencesState) {
+        if (!prefs.bluetoothLyricsEnabled || !player.state.value.isPlaying) {
+            player.updateAvrcpLyricLine(null)
+            return
+        }
+        val song = player.state.value.song ?: run {
+            player.updateAvrcpLyricLine(null)
+            return
+        }
+        val (lyricMid, lyricData) = currentLyrics.value
+        if (lyricMid != song.mid || lyricData == null || lyricData.lines.isEmpty()) {
+            player.updateAvrcpLyricLine(null)
+            return
+        }
+        val posMs = (player.positionMs.value + currentOffsetMs.value + 90L).coerceAtLeast(0L)
+        val idx = findActiveLineIndex(lyricData.lines, posMs)
+        val activeLine = lyricData.lines.getOrNull(idx)?.text?.trim()?.takeIf { it.isNotEmpty() }
+        player.updateAvrcpLyricLine(activeLine)
     }
 
     fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(appContext)

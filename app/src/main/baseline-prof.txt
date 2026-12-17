@@ -1,0 +1,30 @@
+# Ondune v1.0.0 ART Baseline Profile
+# Pre-compiles startup, Compose UI, Liquid Glass shaders, 120Hz lyrics, and Media3/DSP hot paths on install.
+
+HSPLapp/ondune/music/OnduneApplication;->**(**)**
+HSPLapp/ondune/music/MainActivity;->**(**)**
+HSPLapp/ondune/music/ui/OnduneAppKt;->**(**)**
+HSPLapp/ondune/music/ui/theme/**;->**(**)**
+HSPLapp/ondune/music/ui/graphics/**;->**(**)**
+HSPLapp/ondune/music/ui/screens/HomeScreenKt;->**(**)**
+HSPLapp/ondune/music/ui/screens/LibraryScreenKt;->**(**)**
+HSPLapp/ondune/music/ui/player/FullPlayerOverlayKt;->**(**)**
+HSPLapp/ondune/music/ui/player/AppleLyricsViewKt;->**(**)**
+HSPLapp/ondune/music/ui/player/LiquidVinylTurntableStageKt;->**(**)**
+HSPLapp/ondune/music/ui/player/MiniPlayerKt;->**(**)**
+HSPLapp/ondune/music/ui/player/CdShelfOverlayKt;->**(**)**
+HSPLapp/ondune/music/ui/state/OnduneAppViewModel;->**(**)**
+HSPLapp/ondune/music/core/player/MediaPlayer;->**(**)**
+HSPLapp/ondune/music/core/player/OnduneDspAudioProcessor;->**(**)**
+HSPLapp/ondune/music/core/player/OndunePlaybackService;->**(**)**
+HSPLapp/ondune/music/core/player/StreamDataSource;->**(**)**
+HSPLapp/ondune/music/core/player/StreamAudioCache;->**(**)**
+HSPLapp/ondune/music/core/data/CatalogRepositories;->**(**)**
+HSPLapp/ondune/music/core/data/MediaAccess;->**(**)**
+HSPLapp/ondune/music/core/network/Lyrics;->**(**)**
+Lapp/ondune/music/core/model/Song;
+Lapp/ondune/music/core/model/PlaybackState;
+Lapp/ondune/music/core/model/LyricData;
+Lapp/ondune/music/core/model/LyricLine;
+Lapp/ondune/music/core/player/DspTelemetry;
+Lapp/ondune/music/core/player/AutoEqProfile;
