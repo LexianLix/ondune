@@ -20,9 +20,6 @@ android {
         versionCode = releaseVersionCode.get().toInt()
         versionName = releaseVersionName.get()
         testInstrumentationRunner = "app.ondune.music.OnduneTestRunner"
-        ndk {
-            abiFilters += listOf("arm64-v8a")
-        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -48,6 +45,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
             signingConfig = signingConfigs.getByName("onduneRelease")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
