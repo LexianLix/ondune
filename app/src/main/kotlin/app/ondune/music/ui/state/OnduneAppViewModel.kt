@@ -239,6 +239,21 @@ class OnduneAppViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            libraryRepository.likedMids.collect { persistedMids ->
+                if (!useMockData.value && persistedMids.isNotEmpty()) {
+                    val current = _likedOverrides.value.toMutableMap()
+                    var changed = false
+                    for (mid in persistedMids) {
+                        if (mid !in current) {
+                            current[mid] = true
+                            changed = true
+                        }
+                    }
+                    if (changed) _likedOverrides.value = current
+                }
+            }
+        }
+        viewModelScope.launch {
             runCatching { player.equalizerPresets() }.onSuccess {
                 _equalizerPresets.value = it
             }
@@ -264,7 +279,9 @@ class OnduneAppViewModel @Inject constructor(
         }
     }
 
-    fun isSongLiked(song: Song): Boolean = _likedOverrides.value[song.mid] ?: song.isLiked
+    fun isSongLiked(song: Song): Boolean =
+        _likedOverrides.value[song.mid]
+            ?: (if (!useMockData.value && song.mid in libraryRepository.likedMids.value) true else song.isLiked)
 
     private fun loadLyrics(song: Song) {
         viewModelScope.launch {
@@ -663,6 +680,29 @@ class OnduneAppViewModel @Inject constructor(
             runCatching { player.setLoudnessLeveling(enabled) }
                 .onSuccess { emitMessage(if (enabled) "已开启 LUFS 智能响度均衡" else "已关闭响度均衡") }
         }
+    }
+
+    fun setStereoWidth(width: Float) {
+        viewModelScope.launch {
+            runCatching { player.setStereoWidth(width) }
+        }
+    }
+
+    fun setBassBoostDb(gainDb: Float) {
+        viewModelScope.launch {
+            runCatching { player.setBassBoostDb(gainDb) }
+        }
+    }
+
+    fun setCrossfeedEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { player.setCrossfeedEnabled(enabled) }
+                .onSuccess { emitMessage(if (enabled) "已开启 BS2B 耳机自然串扰（减少听觉疲劳）" else "已关闭耳机自然串扰") }
+        }
+    }
+
+    fun setDspBypassPreview(bypass: Boolean) {
+        player.setDspBypassPreview(bypass)
     }
 
     fun setSleepTimer(durationMs: Long?) {

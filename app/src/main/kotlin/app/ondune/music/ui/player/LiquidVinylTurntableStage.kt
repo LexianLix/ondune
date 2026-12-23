@@ -225,11 +225,13 @@ fun LiquidVinylTurntableStage(
     onTogglePlayPause: () -> Unit,
     modifier: Modifier = Modifier,
     audioEnergy: Float = 0f,
+    audioEnergyProvider: (() -> Float)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
 
-    var vinylAngleDeg by remember { mutableFloatStateOf(0f) }
-    var currentAngularVel by remember { mutableFloatStateOf(0f) }
+    // Keep vinyl platter angle inside State and read ONLY in Canvas / graphicsLayer (zero recompositions!)
+    val vinylAngleState = remember { mutableFloatStateOf(0f) }
+    var currentAngularVel = remember { 0f }
 
     LaunchedEffect(isPlaying, richMotion) {
         val targetVel = if (isPlaying) 32f else 0f // Smooth 33⅓ RPM visual feel
@@ -240,7 +242,7 @@ fun LiquidVinylTurntableStage(
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     val accel = if (isPlaying) 2.9f else 3.3f
                     currentAngularVel += (targetVel - currentAngularVel) * (1f - exp(-accel * dt))
-                    vinylAngleDeg = (vinylAngleDeg + currentAngularVel * dt) % 360f
+                    vinylAngleState.floatValue = (vinylAngleState.floatValue + currentAngularVel * dt) % 360f
                 }
                 lastNanos = now
             }
@@ -284,6 +286,12 @@ fun LiquidVinylTurntableStage(
                 null
             }
         }
+        val vinylBrush = remember(vinylShader) {
+            if (vinylShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ShaderBrush(vinylShader)
+            } else null
+        }
+        val readEnergy = audioEnergyProvider ?: { audioEnergy }
 
         // Studio graphite spotlight halo behind turntable so transparent acrylic vinyl & sleeve shadows POP!
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -331,16 +339,17 @@ fun LiquidVinylTurntableStage(
                     center = Offset(center.x + r * 0.05f, center.y + r * 0.08f),
                 )
 
-                if (vinylShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && richMotion) {
+                val angleDeg = vinylAngleState.floatValue
+                if (vinylShader != null && vinylBrush != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && richMotion) {
                     vinylShader.setFloatUniform("uSize", size.width, size.height)
-                    vinylShader.setFloatUniform("uAngle", (vinylAngleDeg * PI / 180.0).toFloat())
-                    vinylShader.setFloatUniform("uEnergy", audioEnergy.coerceIn(0f, 1.2f))
+                    vinylShader.setFloatUniform("uAngle", (angleDeg * PI / 180.0).toFloat())
+                    vinylShader.setFloatUniform("uEnergy", readEnergy().coerceIn(0f, 1.2f))
                     vinylShader.setFloatUniform("uInkColor", inkColor.red, inkColor.green, inkColor.blue, 1f)
                     vinylShader.setFloatUniform("uSplatterColor", splatterColor.red, splatterColor.green, splatterColor.blue, 1f)
-                    drawRect(brush = ShaderBrush(vinylShader))
+                    drawRect(brush = vinylBrush)
                 } else {
                     drawFallbackLiquidVinyl(
-                        angleDeg = vinylAngleDeg,
+                        angleDeg = angleDeg,
                         inkColor = inkColor,
                         splatterColor = splatterColor,
                     )
@@ -350,7 +359,7 @@ fun LiquidVinylTurntableStage(
             VinylCenterPressingLabel(
                 title = song.title,
                 artist = song.artistLine,
-                rotationDeg = vinylAngleDeg,
+                rotationProvider = { vinylAngleState.floatValue },
                 modifier = Modifier.size(vinylSize * 0.44f),
             )
         }
@@ -511,11 +520,11 @@ private fun DrawScope.drawFallbackLiquidVinyl(
 private fun VinylCenterPressingLabel(
     title: String,
     artist: String,
-    rotationDeg: Float,
+    rotationProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.graphicsLayer { rotationZ = rotationDeg },
+        modifier = modifier.graphicsLayer { rotationZ = rotationProvider() },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {

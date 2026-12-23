@@ -148,6 +148,12 @@ class SubsonicApi(http: OkHttpClient) {
         return buildAuthedUrl(session, "stream.view", mapOf("id" to cleanId, "format" to "raw"))
     }
 
+    suspend fun setStarred(session: SubsonicSession, songId: String, starred: Boolean) {
+        val cleanId = songId.removePrefix(PREFIX)
+        if (cleanId.isBlank()) return
+        call(session, if (starred) "star.view" else "unstar.view", mapOf("id" to cleanId))
+    }
+
     fun coverArtUrl(session: SubsonicSession, coverArtId: String): String =
         buildAuthedUrl(session, "getCoverArt.view", mapOf("id" to coverArtId, "size" to "500"))
 

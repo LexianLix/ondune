@@ -86,6 +86,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -236,7 +237,6 @@ fun FullPlayerOverlay(
         val haptic = LocalHapticFeedback.current
         val pagerState = rememberPagerState(initialPage = 0, pageCount = { FullPlayerPageMode.entries.size })
         val dragOffsetY = remember { Animatable(0f) }
-        val playerHazeState = remember { HazeState() }
         val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
         var posterInitialIndex by remember { mutableIntStateOf(-1) }
@@ -248,33 +248,37 @@ fun FullPlayerOverlay(
             }
         }
 
-        val dragScale = (1f - (dragOffsetY.value / 2400f).coerceIn(0f, 0.11f))
-        val cornerDp = ((dragOffsetY.value / 14f).coerceIn(0f, 34f)).dp
-        val rawEnergy by audioEnergyFlow.collectAsStateWithLifecycle()
-        val reactiveEnergy = if (playback.isPlaying) (rawEnergy * audioReactiveMultiplier).coerceIn(0f, 1.2f) else 0f
+        // Zero-recomposition draw-time energy reader (prevents 30fps full-player recomposition!)
+        val energyProvider: () -> Float = remember(audioEnergyFlow, playback.isPlaying, audioReactiveMultiplier) {
+            { if (playback.isPlaying) (audioEnergyFlow.value * audioReactiveMultiplier).coerceIn(0f, 1.2f) else 0f }
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .offset { IntOffset(0, dragOffsetY.value.roundToInt()) }
                 .graphicsLayer {
-                    scaleX = dragScale
-                    scaleY = dragScale
+                    val y = dragOffsetY.value
+                    translationY = y
+                    val s = 1f - (y / 2400f).coerceIn(0f, 0.11f)
+                    scaleX = s
+                    scaleY = s
+                    if (y > 2f) {
+                        shape = RoundedCornerShape((y / 14f).coerceIn(0f, 34f).dp)
+                        clip = true
+                    } else {
+                        shape = RectangleShape
+                        clip = false
+                    }
                 }
-                .clip(RoundedCornerShape(cornerDp))
                 .background(Color(0xFF1A1C21)),
         ) {
-            // Studio matte-graphite backdrop softly breathing with cover colors
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .hazeSource(playerHazeState),
-            ) {
+            // Studio matte-graphite backdrop softly breathing with cover colors (no dead haze offscreen pass!)
+            Box(modifier = Modifier.fillMaxSize()) {
                 FluidAuroraBackground(
                     atmosphere = atmosphere,
                     isPlaying = playback.isPlaying,
                     motionQuality = motionQuality,
-                    audioEnergy = reactiveEnergy,
+                    audioEnergyProvider = energyProvider,
                     modifier = Modifier.fillMaxSize(),
                 )
                 Box(
@@ -396,7 +400,7 @@ fun FullPlayerOverlay(
                                     showRomanization = showRomanization,
                                     lyricFontScale = lyricFontScale,
                                     richMotion = motionQuality == MotionQuality.RICH,
-                                    audioEnergy = reactiveEnergy,
+                                    audioEnergyProvider = energyProvider,
                                     onTogglePlayPause = onTogglePlayPause,
                                     onSkipNext = onSkipNext,
                                     onSkipPrevious = onSkipPrevious,
@@ -429,7 +433,9 @@ fun FullPlayerOverlay(
                                     transcriptState = transcriptState,
                                     lyricOffsetMs = lyricOffsetMs,
                                     richMotion = motionQuality == MotionQuality.RICH,
-                                    audioEnergy = reactiveEnergy,
+                                    audioEnergyFlow = audioEnergyFlow,
+                                    audioReactiveMultiplier = audioReactiveMultiplier,
+                                    audioEnergyProvider = energyProvider,
                                     onTogglePlayPause = onTogglePlayPause,
                                     onSkipNext = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -595,7 +601,9 @@ private fun PortraitVinylStage(
     transcriptState: TranscriptUiState = TranscriptUiState(),
     lyricOffsetMs: Long,
     richMotion: Boolean,
-    audioEnergy: Float = 0f,
+    audioEnergyFlow: StateFlow<Float>,
+    audioReactiveMultiplier: Float,
+    audioEnergyProvider: () -> Float,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -656,7 +664,8 @@ private fun PortraitVinylStage(
                         song = song,
                         atmosphere = atmosphere,
                         isPlaying = playback.isPlaying,
-                        audioEnergy = audioEnergy,
+                        audioEnergyFlow = audioEnergyFlow,
+                        audioReactiveMultiplier = audioReactiveMultiplier,
                         onTogglePlayPause = onTogglePlayPause,
                     )
                 } else {
@@ -665,7 +674,7 @@ private fun PortraitVinylStage(
                         atmosphere = atmosphere,
                         isPlaying = playback.isPlaying,
                         richMotion = richMotion,
-                        audioEnergy = audioEnergy,
+                        audioEnergyProvider = audioEnergyProvider,
                         onTogglePlayPause = onTogglePlayPause,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -807,7 +816,7 @@ private fun LandscapeVinylStudioStage(
     showRomanization: Boolean,
     lyricFontScale: LyricFontScale,
     richMotion: Boolean,
-    audioEnergy: Float = 0f,
+    audioEnergyProvider: () -> Float,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -846,7 +855,7 @@ private fun LandscapeVinylStudioStage(
                 atmosphere = atmosphere,
                 isPlaying = playback.isPlaying,
                 richMotion = richMotion,
-                audioEnergy = audioEnergy,
+                audioEnergyProvider = audioEnergyProvider,
                 onTogglePlayPause = onTogglePlayPause,
                 modifier = Modifier.fillMaxWidth(0.95f),
             )
@@ -1733,10 +1742,11 @@ private fun AppleFloatingCoverStage(
     song: Song,
     atmosphere: ArtworkAtmosphere,
     isPlaying: Boolean,
-    audioEnergy: Float,
+    audioEnergyFlow: StateFlow<Float>,
+    audioReactiveMultiplier: Float,
     onTogglePlayPause: () -> Unit,
 ) {
-    val coverScale by animateFloatAsState(
+    val coverScaleState = animateFloatAsState(
         targetValue = if (isPlaying) 1.0f else 0.86f,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 320f),
         label = "appleCoverPlayLift",
@@ -1746,7 +1756,7 @@ private fun AppleFloatingCoverStage(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 300f),
         label = "appleCoverElev",
     )
-    val energyScale = if (isPlaying) 1f + audioEnergy.coerceIn(0f, 1f) * 0.025f else 1f
+    val energyState = audioEnergyFlow.collectAsStateWithLifecycle()
     val shape = RoundedCornerShape(28.dp)
 
     Box(
@@ -1755,16 +1765,17 @@ private fun AppleFloatingCoverStage(
             .padding(horizontal = 36.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        // Audio-reactive soft colored ambient back-halo
+        // Audio-reactive soft colored ambient back-halo (read in graphicsLayer: 0 recompositions!)
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
                 .aspectRatio(1f)
                 .graphicsLayer {
-                    val s = coverScale * (1.03f + audioEnergy.coerceIn(0f, 1f) * 0.06f)
+                    val e = if (isPlaying) (energyState.value * audioReactiveMultiplier).coerceIn(0f, 1f) else 0f
+                    val s = coverScaleState.value * (1.03f + e * 0.06f)
                     scaleX = s
                     scaleY = s
-                    alpha = if (isPlaying) 0.55f + audioEnergy * 0.25f else 0.18f
+                    alpha = if (isPlaying) 0.55f + e * 0.25f else 0.18f
                 }
                 .background(
                     Brush.radialGradient(
@@ -1784,7 +1795,8 @@ private fun AppleFloatingCoverStage(
                 .fillMaxWidth(0.94f)
                 .aspectRatio(1f)
                 .graphicsLayer {
-                    val s = coverScale * energyScale
+                    val e = if (isPlaying) (energyState.value * audioReactiveMultiplier).coerceIn(0f, 1f) else 0f
+                    val s = coverScaleState.value * (1f + e * 0.025f)
                     scaleX = s
                     scaleY = s
                 }

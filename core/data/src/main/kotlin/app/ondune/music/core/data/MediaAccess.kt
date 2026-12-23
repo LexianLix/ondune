@@ -26,8 +26,9 @@ class AuthorizedStream internal constructor(
     val cacheFile: File?,
     val headers: Map<String, String> = emptyMap(),
     val fallbackSource: AudioSource? = null,
+    val resolvedQuality: AudioQuality? = null,
 ) {
-    override fun toString() = "AuthorizedStream(redacted, fallback=$fallbackSource)"
+    override fun toString() = "AuthorizedStream(redacted, fallback=$fallbackSource, quality=$resolvedQuality)"
 }
 
 @Singleton
@@ -88,6 +89,7 @@ internal class MediaAccess @Inject constructor(
                 encryptedKey = null,
                 cacheFile = null,
                 headers = mapOf("User-Agent" to "Ondune/0.9 (OpenSubsonic)"),
+                resolvedQuality = AudioQuality.SQ_FLAC,
             )
         }
         // 1. Direct local content:// URI or Podcast RSS enclosure URL
@@ -99,12 +101,13 @@ internal class MediaAccess @Inject constructor(
                 headers = if (song.streamUrl!!.startsWith("http", ignoreCase = true)) {
                     mapOf("User-Agent" to "OndunePodcast/0.9 (Android)")
                 } else emptyMap(),
+                resolvedQuality = if (song.source == AudioSource.LOCAL) AudioQuality.SQ_FLAC else AudioQuality.STANDARD_128,
             )
         }
         // 2. Ximalaya Audiobook / Podcast Track
         if (song.source == AudioSource.XIMALAYA || XimalayaApi.isXimalayaId(song.mid)) {
             val grant = ximalayaApi.resolveTrackUrl(song.mid, multiAccount.currentXimalayaCookie())
-            return AuthorizedStream(grant.url, null, null, grant.headers)
+            return AuthorizedStream(grant.url, null, null, grant.headers, resolvedQuality = AudioQuality.STANDARD_128)
         }
         // 3. NetEase Cloud Music native (auto-fallback on grey track OR 30s VIP trial clip!)
         if (song.source == AudioSource.NETEASE || NetEaseApi.isNetEaseId(song.mid)) {
@@ -114,14 +117,14 @@ internal class MediaAccess @Inject constructor(
             }
             val grant = grantResult.getOrNull()
             if (grant != null && (!grant.isTrial || !allowCrossFallback)) {
-                return AuthorizedStream(grant.url, null, null, grant.headers)
+                return AuthorizedStream(grant.url, null, null, grant.headers, resolvedQuality = grant.actualQuality)
             }
             if (allowCrossFallback) {
                 val fallback = resolveCrossMatchedStream(song, quality, exclude = AudioSource.NETEASE)
                 if (fallback != null) return fallback
             }
             if (grant != null) {
-                return AuthorizedStream(grant.url, null, null, grant.headers)
+                return AuthorizedStream(grant.url, null, null, grant.headers, resolvedQuality = grant.actualQuality)
             }
             throw grantResult.exceptionOrNull()
                 ?: OnduneException(FailureKind.FORBIDDEN, "当前网易云账号暂无该曲目的播放权限")
@@ -129,7 +132,7 @@ internal class MediaAccess @Inject constructor(
         // 4. KuGou native (with intelligent cross-source fallback)
         if (song.source == AudioSource.KUGOU || KuGouApi.isKuGouId(song.mid)) {
             val kgGrant = runCatching { kuGouApi.resolveStreamUrl(song, multiAccount.currentKuGouCookie()) }.getOrNull()
-            if (kgGrant != null) return AuthorizedStream(kgGrant.url, null, null, kgGrant.headers)
+            if (kgGrant != null) return AuthorizedStream(kgGrant.url, null, null, kgGrant.headers, resolvedQuality = AudioQuality.STANDARD_128)
             if (allowCrossFallback) {
                 resolveCrossMatchedStream(song, quality, exclude = AudioSource.KUGOU)?.let { return it }
             }
@@ -138,7 +141,7 @@ internal class MediaAccess @Inject constructor(
         // 5. KuWo native (with intelligent cross-source fallback)
         if (song.source == AudioSource.KUWO || KuWoApi.isKuWoId(song.mid)) {
             val kwGrant = runCatching { kuWoApi.resolveStreamUrl(song, quality, multiAccount.currentKuWoCookie()) }.getOrNull()
-            if (kwGrant != null) return AuthorizedStream(kwGrant.url, null, null, kwGrant.headers)
+            if (kwGrant != null) return AuthorizedStream(kwGrant.url, null, null, kwGrant.headers, resolvedQuality = quality)
             if (allowCrossFallback) {
                 resolveCrossMatchedStream(song, quality, exclude = AudioSource.KUWO)?.let { return it }
             }
@@ -173,7 +176,7 @@ internal class MediaAccess @Inject constructor(
     ): AuthorizedStream {
         if (account.state.value is AuthState.SignedOut && !requireAccount) {
             val grant = protocol.stream(song, AudioQuality.STANDARD_128, guid, null)
-            return AuthorizedStream(grant.url.toString(), null, null)
+            return AuthorizedStream(grant.url.toString(), null, null, resolvedQuality = grant.quality)
         }
         return account.authorized { credentials ->
             val grant = try {
@@ -189,7 +192,7 @@ internal class MediaAccess @Inject constructor(
                     row.account == credentials.id && row.status == DownloadStatus.COMPLETED.name && it.length() == row.downloaded
                 } == true
             } else null
-            AuthorizedStream(grant.url.toString(), grant.encryptedKey, file)
+            AuthorizedStream(grant.url.toString(), grant.encryptedKey, file, resolvedQuality = grant.quality)
         }
     }
 

@@ -7,8 +7,8 @@ plugins {
 }
 
 val releaseKeystore = providers.environmentVariable("ONDUNE_KEYSTORE_FILE").orNull
-val releaseVersionName = providers.environmentVariable("ONDUNE_VERSION_NAME").orElse("1.0.0")
-val releaseVersionCode = providers.environmentVariable("ONDUNE_VERSION_CODE").orElse("17")
+val releaseVersionName = providers.environmentVariable("ONDUNE_VERSION_NAME").orElse("1.1.0")
+val releaseVersionCode = providers.environmentVariable("ONDUNE_VERSION_CODE").orElse("18")
 
 android {
     namespace = "app.ondune.music"

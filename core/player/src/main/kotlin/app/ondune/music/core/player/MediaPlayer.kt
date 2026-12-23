@@ -75,8 +75,14 @@ internal class MediaPlayer @Inject constructor(
         }
         val savedPreset = dspPrefs.getInt("dsp_preset", -1).takeIf { it >= 0 }
         val savedLeveling = dspPrefs.getBoolean("dsp_leveling", false)
+        val savedWidth = dspPrefs.getFloat("dsp_stereo_width", 1.0f)
+        val savedBass = dspPrefs.getFloat("dsp_bass_boost_db", 0f)
+        val savedCrossfeed = dspPrefs.getBoolean("dsp_crossfeed", false)
         setPreset(savedPreset)
         setLoudnessLeveling(savedLeveling)
+        setStereoWidth(savedWidth)
+        setBassBoostDb(savedBass)
+        setCrossfeedEnabled(savedCrossfeed)
     }
     private val mutableDspTelemetry = MutableStateFlow(dspProcessor.telemetry())
     override val dspTelemetry = mutableDspTelemetry.asStateFlow()
@@ -108,6 +114,7 @@ internal class MediaPlayer @Inject constructor(
     private var headphoneAutoResume = dspPrefs.getBoolean("headphone_auto_resume", false)
     private var pausedByHeadphoneDisconnectAt = 0L
     private val fallbackSourceByMid = ConcurrentHashMap<String, AudioSource>()
+    private val resolvedQualityByMid = ConcurrentHashMap<String, AudioQuality>()
     private var requestedPreset: Int? = dspProcessor.currentPresetId()
     private var error: PlaybackFailure? = null
     private var queueContext: Pair<Boolean, String?>? = null
@@ -547,6 +554,34 @@ internal class MediaPlayer @Inject constructor(
         mutableDspTelemetry.value = dspProcessor.telemetry()
     }
 
+    override suspend fun setStereoWidth(width: Float) = onMain {
+        val safe = width.coerceIn(0.5f, 1.65f)
+        dspProcessor.setStereoWidth(safe)
+        dspPrefs.edit().putFloat("dsp_stereo_width", safe).apply()
+        mutableDspTelemetry.value = dspProcessor.telemetry()
+        publish()
+    }
+
+    override suspend fun setBassBoostDb(gainDb: Float) = onMain {
+        val safe = gainDb.coerceIn(0f, 10f)
+        dspProcessor.setBassBoostDb(safe)
+        dspPrefs.edit().putFloat("dsp_bass_boost_db", safe).apply()
+        mutableDspTelemetry.value = dspProcessor.telemetry()
+        publish()
+    }
+
+    override suspend fun setCrossfeedEnabled(enabled: Boolean) = onMain {
+        dspProcessor.setCrossfeedEnabled(enabled)
+        dspPrefs.edit().putBoolean("dsp_crossfeed", enabled).apply()
+        mutableDspTelemetry.value = dspProcessor.telemetry()
+        publish()
+    }
+
+    override fun setDspBypassPreview(bypass: Boolean) {
+        dspProcessor.setBypassPreview(bypass)
+        mutableDspTelemetry.value = dspProcessor.telemetry()
+    }
+
     override suspend fun setStreamCacheLimitMb(limitMb: Int) = onMain {
         val safe = limitMb.coerceIn(0, 4096)
         streamCacheLimitMb = safe
@@ -736,6 +771,14 @@ internal class MediaPlayer @Inject constructor(
                         }
                         scope.launch { publish() }
                     },
+                    onQualityResolved = { mid, actual ->
+                        if (actual != null) {
+                            resolvedQualityByMid[mid] = actual
+                        } else {
+                            resolvedQualityByMid.remove(mid)
+                        }
+                        scope.launch { publish() }
+                    },
                 )
             }
             ProgressiveMediaSource.Factory(factory).createMediaSource(item.setUri("ondune:///stream/${song.mid}").build())
@@ -764,14 +807,19 @@ internal class MediaPlayer @Inject constructor(
                 Player.REPEAT_MODE_ALL -> RepeatMode.ALL
                 else -> RepeatMode.OFF
             },
-            engine.shuffleModeEnabled, quality, engine.playbackParameters.speed, skipSilenceEnabled, remaining(),
-            sleepEndOfTrack, sleepEpisodesRemaining, requestedPreset, error,
+            engine.shuffleModeEnabled, quality,
+            actualQuality = currentSong?.mid?.let { resolvedQualityByMid[it] },
+            speed = engine.playbackParameters.speed, skipSilence = skipSilenceEnabled, sleepRemainingMs = remaining(),
+            sleepEndOfTrack = sleepEndOfTrack, sleepEpisodesRemaining = sleepEpisodesRemaining, equalizerPreset = requestedPreset, error = error,
             activeFallbackSource = currentSong?.mid?.let { fallbackSourceByMid[it] },
             crossfadeSeconds = crossfadeSeconds,
             headphoneAutoResume = headphoneAutoResume,
             activeAudioDeviceName = activeDeviceName,
             activeAutoEqId = activeAutoEqId,
             deviceEqMemoryEnabled = deviceEqMemoryEnabled,
+            stereoWidth = dspProcessor.currentStereoWidth(),
+            bassBoostDb = dspProcessor.currentBassBoostDb(),
+            crossfeedEnabled = dspProcessor.isCrossfeedEnabled(),
         )
     }
 

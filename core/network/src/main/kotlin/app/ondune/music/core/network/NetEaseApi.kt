@@ -68,6 +68,7 @@ data class NetEaseStreamGrant(
     val url: String,
     val headers: Map<String, String>,
     val isTrial: Boolean = false,
+    val actualQuality: AudioQuality? = null,
 )
 
 enum class NetEaseQrStatus {
@@ -191,6 +192,26 @@ class NetEaseApi(private val http: OkHttpClient) {
             )
         } else {
             verifyCookie(cookieHeader)
+        }
+    }
+
+    suspend fun likeSong(songId: Long, like: Boolean, cookieHeader: String) {
+        if (songId <= 0L) return
+        val payload = buildJsonObject {
+            put("alg", "itembased")
+            put("trackId", songId)
+            put("like", like)
+            put("time", "25")
+        }.toString()
+        val (root, _) = postWeapiWithCookies(
+            "https://music.163.com/weapi/radio/like",
+            payload,
+            cookieHeader,
+            allowNon200 = true,
+        )
+        val code = root.int("code", -1)
+        if (code != 200) {
+            throw OnduneException(FailureKind.UNAVAILABLE, "网易云收藏同步失败 ($code)")
         }
     }
 
@@ -401,10 +422,11 @@ class NetEaseApi(private val http: OkHttpClient) {
             AudioQuality.STANDARD_128 -> listOf("standard")
         }
         for (level in levels) {
+            val encodeType = if (level == "hires" || level == "lossless") "flac" else "mp3"
             val payload = buildJsonObject {
                 put("ids", "[$songId]")
                 put("level", level)
-                put("encodeType", "mp3")
+                put("encodeType", encodeType)
             }.toString()
             val root = runCatching {
                 postWeapi("https://interface3.music.163.com/weapi/song/enhance/player/url/v1", payload, cookie)
@@ -413,12 +435,20 @@ class NetEaseApi(private val http: OkHttpClient) {
             val url = item.str("url").toHttps()
             if (!url.isNullOrBlank()) {
                 val isTrial = item["freeTrialInfo"]?.asObjectOrNull() != null
+                val br = item.int("br")
+                val returnedLevel = item.str("level").lowercase()
+                val actualQuality = when {
+                    returnedLevel == "hires" || returnedLevel == "jymaster" || br >= 1_200_000 -> AudioQuality.HIRES
+                    returnedLevel == "lossless" || br >= 600_000 -> AudioQuality.SQ_FLAC
+                    returnedLevel == "exhigh" || br >= 256_000 -> AudioQuality.HQ_320
+                    else -> AudioQuality.STANDARD_128
+                }
                 val headers = buildMap {
                     put("Referer", "https://music.163.com/")
                     put("User-Agent", WEB_UA)
                     if (!cookie.isNullOrBlank()) put("Cookie", cookie)
                 }
-                return NetEaseStreamGrant(url = url, headers = headers, isTrial = isTrial)
+                return NetEaseStreamGrant(url = url, headers = headers, isTrial = isTrial, actualQuality = actualQuality)
             }
         }
         val hint = if (cookie.isNullOrBlank()) "该网易云曲目需要登录网易云账号或受版权限制" else "当前网易云账号暂无该曲目的播放权限"

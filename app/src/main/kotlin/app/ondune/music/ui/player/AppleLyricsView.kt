@@ -529,19 +529,19 @@ private fun AppleLyricLineItem(
         animationSpec = OnduneSprings.Gentle,
         label = "lyricAlpha",
     )
-    val blurRadius by animateDpAsState(
-        targetValue = when {
-            !enableDepthBlur || isActive -> 0.dp
-            distanceFromActive == 1 -> 0.5.dp
-            distanceFromActive == 2 -> 1.3.dp
-            else -> 2.2.dp
-        },
-        label = "lyricBlur",
-    )
-
     val activeShadow = remember {
         Shadow(color = Color.White.copy(alpha = 0.32f), offset = Offset.Zero, blurRadius = 16f)
     }
+
+    // Use GPU-cheap depth alpha + scale on graphicsLayer instead of per-row animated Modifier.blur()
+    // so 120Hz LazyColumn scrolling never stalls RenderThread recreating RenderEffects every frame.
+    val depthAlpha = if (enableDepthBlur && !isActive) {
+        when (distanceFromActive) {
+            1 -> baseAlpha * 0.92f
+            2 -> baseAlpha * 0.80f
+            else -> baseAlpha * 0.68f
+        }
+    } else baseAlpha
 
     Column(
         modifier = Modifier
@@ -549,9 +549,9 @@ private fun AppleLyricLineItem(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                alpha = if (isActive) 1f else (depthAlpha / baseAlpha.coerceAtLeast(0.01f)).coerceIn(0.55f, 1f)
                 transformOrigin = TransformOrigin(if (isCentered) 0.5f else 0f, 0.5f)
             }
-            .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
             .clip(RoundedCornerShape(12.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

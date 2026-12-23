@@ -794,6 +794,7 @@ fun OnduneApp(
         if (showQualitySheet && currentSong != null) {
             QualityPickerSheet(
                 currentQuality = playback.quality,
+                actualQuality = playback.actualQuality,
                 availableQualities = currentSong.availableQualities,
                 onSelect = appViewModel::setQuality,
                 onDismiss = { showQualitySheet = false },
@@ -814,6 +815,10 @@ fun OnduneApp(
                 onSelectAutoEq = appViewModel::applyAutoEqProfile,
                 onToggleDeviceEqMemory = appViewModel::setDeviceEqMemoryEnabled,
                 onToggleLoudnessLeveling = appViewModel::setLoudnessLeveling,
+                onSelectStereoWidth = appViewModel::setStereoWidth,
+                onSelectBassBoostDb = appViewModel::setBassBoostDb,
+                onToggleCrossfeed = appViewModel::setCrossfeedEnabled,
+                onDspBypassPreview = appViewModel::setDspBypassPreview,
                 onSelectCrossfadeSeconds = appViewModel::setCrossfadeSeconds,
                 onToggleHeadphoneAutoResume = appViewModel::setHeadphoneAutoResume,
                 onSelectAudioReactiveMode = appViewModel::setAudioReactiveMode,

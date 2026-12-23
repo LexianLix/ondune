@@ -368,6 +368,193 @@ fun FullScreenPlatformLoginDialog(
     }
 }
 
+/**
+ * Dedicated In-App Security Captcha Modal Dialog for QQ Music SMS verification:
+ * - Loads Tencent's securityURL directly inside Ondune (never kicks the user out to an external browser!).
+ * - Supports full touch/slider drag gestures and third-party cookies required by Tencent captcha.
+ * - Auto-triggers [onVerified] if the captcha page completes/closes itself, or via one-tap confirm bar.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun InAppSecurityCaptchaDialog(
+    securityUrl: String,
+    accent: Color,
+    onVerified: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = OnduneColors.current
+    var loadProgress by remember { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var triggered by remember { mutableStateOf(false) }
+
+    fun finishVerified() {
+        if (triggered) return
+        triggered = true
+        runCatching { CookieManager.getInstance().flush() }
+        onVerified()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { CookieManager.getInstance().flush() }
+            runCatching { webViewRef?.stopLoading(); webViewRef?.destroy() }
+            webViewRef = null
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.background)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.surface)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LiquidGlassCircleButton(
+                    onClick = onDismiss,
+                    size = 38.dp,
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "QQ 音乐应用内安全验证",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "完成下方滑块后点「已完成验证」自动重发短信",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                LiquidGlassCircleButton(
+                    onClick = { webViewRef?.reload() },
+                    size = 38.dp,
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            if (loadProgress in 1..99) {
+                LinearProgressIndicator(
+                    progress = { loadProgress / 100f },
+                    color = accent,
+                    trackColor = palette.divider,
+                    modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                )
+            }
+
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        val cm = CookieManager.getInstance()
+                        cm.setAcceptCookie(true)
+                        cm.setAcceptThirdPartyCookies(this, true)
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            databaseEnabled = true
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
+                            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            userAgentString = MOBILE_LOGIN_UA
+                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                loadProgress = newProgress
+                            }
+
+                            override fun onCloseWindow(window: WebView?) {
+                                finishVerified()
+                            }
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean {
+                                val next = request?.url?.toString().orEmpty()
+                                if (next.isBlank()) return false
+                                val lower = next.lowercase()
+                                // Block hijacking into external QQ / QQMusic apps or intent schemes
+                                if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+                                    if (lower.contains("verify") || lower.contains("success") || lower.contains("close") || lower.contains("callback")) {
+                                        finishVerified()
+                                    }
+                                    return true
+                                }
+                                return false
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                val lower = url.orEmpty().lowercase()
+                                if (lower.contains("verify_succ") || lower.contains("verifysuccess") || lower.contains("ret=0&")) {
+                                    finishVerified()
+                                }
+                            }
+                        }
+                        loadUrl(securityUrl)
+                        webViewRef = this
+                    }
+                },
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.surface)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = { finishVerified() },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "已完成安全验证，立即重发验证码",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    )
+                }
+            }
+        }
+    }
+}
+
 internal object AuthQrHelpers {
     fun generateQrBitmap(content: String, sizePx: Int = 560): Bitmap? = runCatching {
         val hints = mapOf(

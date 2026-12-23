@@ -1357,8 +1357,8 @@ class AuthViewModel @Inject constructor(
                         app.ondune.music.core.model.PhoneAuthCodeStatus.CAPTCHA_REQUIRED -> {
                             _uiState.value = _uiState.value.copy(
                                 busy = false,
-                                statusText = null,
-                                error = "腾讯安全风控提示：请先点击下方按钮完成滑块/安全验证，完成后再重新获取验证码",
+                                statusText = "请在应用内完成安全滑块验证，完成后自动重发验证码",
+                                error = null,
                                 captchaSecurityUrl = res.securityUrl,
                             )
                         }

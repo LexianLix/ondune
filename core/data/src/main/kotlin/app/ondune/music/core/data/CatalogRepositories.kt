@@ -207,25 +207,66 @@ internal class CatalogRepositories @Inject constructor(
     override val recentPlays = combine(settings.useMockData, account.state) { _, _ -> history.scope() }
         .distinctUntilChanged().flatMapLatest(history::recent)
 
+    override val likedMids: StateFlow<Set<String>> = localPlaylists.likedMids
+
     override suspend fun likedSongs(page: Int, pageSize: Int): Page<Song> {
         if (mocked) return mock.likedSongs().slice(page, pageSize)
-        val qqLiked = runCatching { library.likedSongs(page, pageSize) }.getOrNull()
-        if (qqLiked != null) return qqLiked
-        // If QQ is signed out but NetEase is signed in, surface NetEase's first owned ("我喜欢的音乐") playlist!
-        val neSession = multiAccount.currentNetEaseSession()
-        if (neSession != null) {
-            val (owned, _) = netEaseApi.userPlaylists(neSession.userId, neSession.cookieHeader)
-            val favId = owned.firstOrNull()?.id?.let(NetEaseApi::parseId)
-            if (favId != null) {
-                val (_, songs) = netEaseApi.playlistDetail(favId, neSession.cookieHeader)
-                return songs.slice(page, pageSize)
+        val unliked = localPlaylists.unlikedSet()
+        val merged = LinkedHashMap<String, Song>()
+        // 1. Local cross-platform liked songs always appear first & never disappear
+        localPlaylists.likedList().forEach { s ->
+            merged[s.mid] = s.copy(isLiked = true)
+        }
+        // 2. Merge QQ Music cloud liked songs if signed in
+        runCatching { library.likedSongs(1, 200).items }.getOrNull().orEmpty().forEach { s ->
+            if (s.mid !in unliked && s.mid !in merged) {
+                merged[s.mid] = s.copy(isLiked = true)
             }
         }
-        return Page(emptyList())
+        // 3. Merge NetEase Cloud Music "我喜欢的音乐" if signed in
+        val neSession = multiAccount.currentNetEaseSession()
+        if (neSession != null) {
+            runCatching {
+                val (owned, _) = netEaseApi.userPlaylists(neSession.userId, neSession.cookieHeader)
+                val favId = owned.firstOrNull()?.id?.let(NetEaseApi::parseId)
+                if (favId != null) {
+                    netEaseApi.playlistDetail(favId, neSession.cookieHeader).second
+                } else emptyList()
+            }.getOrNull().orEmpty().forEach { s ->
+                if (s.mid !in unliked && s.mid !in merged) {
+                    merged[s.mid] = s.copy(isLiked = true)
+                }
+            }
+        }
+        return merged.values.toList().slice(page, pageSize)
     }
 
     override suspend fun setLiked(song: Song, liked: Boolean) {
-        if (mocked) mock.setLiked(song, liked) else library.setLiked(song, liked)
+        if (mocked) {
+            mock.setLiked(song, liked)
+            return
+        }
+        // Always persist locally first so liking ANY song on ANY platform succeeds instantaneously!
+        localPlaylists.setLiked(song, liked)
+        // Best-effort sync back to native cloud platform without rolling back local favorite
+        when {
+            song.source == AudioSource.NETEASE || NetEaseApi.isNetEaseId(song.mid) -> {
+                val neCookie = multiAccount.currentNetEaseCookie()
+                val neId = NetEaseApi.parseId(song.mid) ?: song.id
+                if (!neCookie.isNullOrBlank() && neId > 0L) {
+                    runCatching { netEaseApi.likeSong(neId, liked, neCookie) }
+                }
+            }
+            song.source == AudioSource.SUBSONIC || SubsonicApi.isSubsonicId(song.mid) -> {
+                val subSession = multiAccount.currentSubsonicSession()
+                if (subSession != null) {
+                    runCatching { subsonicApi.setStarred(subSession, song.mediaMid.ifBlank { song.mid }, liked) }
+                }
+            }
+            song.source == AudioSource.QQ_MUSIC && !song.mid.contains('_') && account.state.value is AuthState.SignedIn -> {
+                runCatching { library.setLiked(song, liked) }
+            }
+        }
     }
 
     override suspend fun ownPlaylists(page: Int, pageSize: Int): Page<Playlist> {
@@ -274,7 +315,8 @@ internal class CatalogRepositories @Inject constructor(
     override suspend fun createPlaylist(title: String): Playlist {
         if (mocked) return mock.create(title)
         return if (account.state.value is AuthState.SignedIn) {
-            library.createPlaylist(title)
+            runCatching { library.createPlaylist(title) }
+                .getOrElse { localPlaylists.createLocal(title).toPlaylist() }
         } else {
             localPlaylists.createLocal(title).toPlaylist()
         }
@@ -293,7 +335,16 @@ internal class CatalogRepositories @Inject constructor(
             localPlaylists.addSongs(id, songs)
             return
         }
-        if (mocked) mock.edit(id, songs, true) else library.changeTracks(id, songs, true)
+        if (mocked) {
+            mock.edit(id, songs, true)
+            return
+        }
+        val qqEligible = songs.filter { it.source == AudioSource.QQ_MUSIC && it.id > 0L }
+        if (qqEligible.isNotEmpty()) {
+            library.changeTracks(id, qqEligible, true)
+        } else {
+            fail(FailureKind.UNAVAILABLE, "该歌曲为非 QQ 音源，请收藏到本机跨平台歌单（或新建歌单）")
+        }
     }
 
     override suspend fun removeFromPlaylist(id: String, songs: List<Song>) {

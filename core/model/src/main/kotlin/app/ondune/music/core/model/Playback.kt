@@ -25,6 +25,7 @@ data class PlaybackState(
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val shuffle: Boolean = false,
     val quality: AudioQuality = AudioQuality.STANDARD_128,
+    val actualQuality: AudioQuality? = null,
     val speed: Float = 1f,
     val skipSilence: Boolean = false,
     val sleepRemainingMs: Long? = null,
@@ -38,6 +39,9 @@ data class PlaybackState(
     val activeAudioDeviceName: String = "扬声器",
     val activeAutoEqId: String? = null,
     val deviceEqMemoryEnabled: Boolean = true,
+    val stereoWidth: Float = 1.0f,
+    val bassBoostDb: Float = 0f,
+    val crossfeedEnabled: Boolean = false,
 )
 
 data class PlaybackFailure(val kind: FailureKind, val detail: String)

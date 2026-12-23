@@ -33,6 +33,7 @@ internal class StreamDataSource(
     private val streamCache: StreamAudioCache? = null,
     private val onCacheUpdated: () -> Unit = {},
     private val onFallbackResolved: (String, AudioSource?) -> Unit = { _, _ -> },
+    private val onQualityResolved: (String, AudioQuality?) -> Unit = { _, _ -> },
 ) : BaseDataSource(true) {
     private var source: DataSource? = null
     private var cipher: StreamCipher? = null
@@ -55,6 +56,7 @@ internal class StreamDataSource(
             try {
                 val spec = dataSpec.buildUpon().setUri(Uri.fromFile(cachedFile)).build()
                 val size = fileSource.open(spec)
+                onQualityResolved(song.mid, quality)
                 position = dataSpec.position
                 exposedUri = dataSpec.uri
                 opened = true
@@ -76,6 +78,7 @@ internal class StreamDataSource(
             throw IOException(e)
         }
         onFallbackResolved(song.mid, grant.fallbackSource)
+        onQualityResolved(song.mid, grant.resolvedQuality ?: quality)
         cipher = try {
             grant.encryptedKey?.let(Qmc2::cipher)
         } catch (_: IllegalArgumentException) {

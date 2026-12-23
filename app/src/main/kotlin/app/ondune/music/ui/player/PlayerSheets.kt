@@ -3,10 +3,12 @@ package app.ondune.music.ui.player
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
@@ -353,6 +355,7 @@ private fun ActionSheetRow(
 @Composable
 fun QualityPickerSheet(
     currentQuality: AudioQuality,
+    actualQuality: AudioQuality? = null,
     availableQualities: Set<AudioQuality>,
     onSelect: (AudioQuality) -> Unit,
     onDismiss: () -> Unit,
@@ -379,8 +382,31 @@ fun QualityPickerSheet(
                 text = "遵循当前账号真实会员权益，切音质自动保留播放进度",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textSecondary,
-                modifier = Modifier.padding(top = 2.dp, bottom = 14.dp),
+                modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
             )
+            if (actualQuality != null) {
+                val downgraded = actualQuality != currentQuality
+                val statusColor = if (downgraded) Color(0xFFD97706) else Color(0xFF16A34A)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(statusColor.copy(alpha = 0.12f))
+                        .border(0.6.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                ) {
+                    Text(
+                        text = if (downgraded) {
+                            "当前实际流：${actualQuality.shortLabel}（平台因账号权限自动降级，未实际输出 ${currentQuality.shortLabel}）"
+                        } else {
+                            "当前实际流：${actualQuality.shortLabel} · 已真实生效"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = statusColor,
+                    )
+                }
+            }
             AudioQuality.entries.forEach { quality ->
                 val selected = quality == currentQuality
                 val supported = quality in availableQualities
@@ -434,6 +460,10 @@ fun AudioFxSheet(
     onSelectAutoEq: (String?) -> Unit = {},
     onToggleDeviceEqMemory: (Boolean) -> Unit = {},
     onToggleLoudnessLeveling: (Boolean) -> Unit,
+    onSelectStereoWidth: (Float) -> Unit = {},
+    onSelectBassBoostDb: (Float) -> Unit = {},
+    onToggleCrossfeed: (Boolean) -> Unit = {},
+    onDspBypassPreview: (Boolean) -> Unit = {},
     onSelectCrossfadeSeconds: (Int) -> Unit = {},
     onToggleHeadphoneAutoResume: (Boolean) -> Unit = {},
     onSelectAudioReactiveMode: (AudioReactiveMode) -> Unit = {},
@@ -479,20 +509,165 @@ fun AudioFxSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(
-                        text = "32-bit DSP 音效与定时",
+                        text = "32-bit DSP 音效与声场",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = palette.textPrimary,
                     )
                     Text(
-                        text = if (dspTelemetry.bitPerfectPassthrough) {
-                            "Bit-Perfect 原声直通 · 零失真"
-                        } else {
-                            "35ms 零爆音切档 · -0.3dBFS 透明软限幅"
+                        text = when {
+                            dspTelemetry.bypassPreview -> "A/B 对比中：当前正在试听未处理原声"
+                            dspTelemetry.bitPerfectPassthrough -> "Bit-Perfect 原声直通 · ${dspTelemetry.sampleRateHz / 1000}kHz"
+                            else -> "32-bit DSP 实时生效中 · ${dspTelemetry.sampleRateHz / 1000}kHz · 自动防削波"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
+                        color = if (dspTelemetry.bypassPreview) Color(0xFFD97706)
+                        else if (!dspTelemetry.bitPerfectPassthrough) palette.accent
+                        else palette.textSecondary,
+                    )
+                }
+                if (!dspTelemetry.bitPerfectPassthrough || dspTelemetry.bypassPreview) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (dspTelemetry.bypassPreview) Color(0xFFD97706).copy(alpha = 0.20f)
+                                else palette.surfaceElevated
+                            )
+                            .border(
+                                0.8.dp,
+                                if (dspTelemetry.bypassPreview) Color(0xFFD97706) else palette.glassBorder,
+                                RoundedCornerShape(999.dp),
+                            )
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onPress = {
+                                        onDspBypassPreview(true)
+                                        try {
+                                            tryAwaitRelease()
+                                        } finally {
+                                            onDspBypassPreview(false)
+                                        }
+                                    },
+                                )
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = if (dspTelemetry.bypassPreview) "松手恢复音效" else "按住听原声",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (dspTelemetry.bypassPreview) Color(0xFFD97706) else palette.textPrimary,
+                        )
+                    }
+                }
+            }
+
+            // 32-bit Stereo Soundstage + Sub-Bass Punch + BS2B Crossfeed (Immediate audible difference!)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.surfaceElevated)
+                    .border(0.6.dp, palette.glassBorder, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                var widthSlider by remember(playback.stereoWidth) { mutableStateOf(playback.stereoWidth) }
+                var bassSlider by remember(playback.bassBoostDb) { mutableStateOf(playback.bassBoostDb) }
+
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "立体声场宽度 (Mid/Side)",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = when {
+                                widthSlider > 1.35f -> "厅堂环绕 ${String.format(Locale.US, "%.2fx", widthSlider)}"
+                                widthSlider > 1.05f -> "宽广 ${String.format(Locale.US, "%.2fx", widthSlider)}"
+                                widthSlider < 0.92f -> "人声聚拢 ${String.format(Locale.US, "%.2fx", widthSlider)}"
+                                else -> "原声 1.00x"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (kotlin.math.abs(widthSlider - 1f) > 0.04f) palette.accent else palette.textSecondary,
+                        )
+                    }
+                    Slider(
+                        value = widthSlider,
+                        onValueChange = {
+                            widthSlider = it
+                            onSelectStereoWidth(it)
+                        },
+                        valueRange = 0.50f..1.65f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.accent,
+                            activeTrackColor = palette.accent,
+                            inactiveTrackColor = palette.divider,
+                        ),
+                    )
+                }
+
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "超重低音冲击 (72Hz Sub-Bass)",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = if (bassSlider >= 0.25f) "+${String.format(Locale.US, "%.1f", bassSlider)} dB" else "关闭",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (bassSlider >= 0.25f) palette.accent else palette.textSecondary,
+                        )
+                    }
+                    Slider(
+                        value = bassSlider,
+                        onValueChange = {
+                            bassSlider = it
+                            onSelectBassBoostDb(it)
+                        },
+                        valueRange = 0f..10f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.accent,
+                            activeTrackColor = palette.accent,
+                            inactiveTrackColor = palette.divider,
+                        ),
+                    )
+                }
+
+                HorizontalDivider(color = palette.divider, thickness = 0.5.dp)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "BS2B 耳机自然声场串扰 (Crossfeed)",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = "模拟近场音箱自然声波交汇，缓解戴耳机久听疲劳",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (playback.crossfeedEnabled) palette.accent else palette.textSecondary,
+                        )
+                    }
+                    LiquidOpticsToggle(
+                        checked = playback.crossfeedEnabled,
+                        onCheckedChange = onToggleCrossfeed,
+                        accentColor = palette.accent,
                     )
                 }
             }

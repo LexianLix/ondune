@@ -8,6 +8,9 @@ import javax.inject.Singleton
 
 @Singleton
 internal class RemoteLibrary @Inject constructor(private val gateway: Gateway, private val account: AccountRepository) {
+    @Volatile
+    private var cachedLikedTid: Pair<String, Long>? = null
+
     suspend fun likedSongs(page: Int, size: Int): Page<Song> = account.authorized { session ->
         val data = gateway.call("music.srfDissInfo.DissInfo", "CgiGetDiss", buildJsonObject {
             put("disstid", 0)
@@ -23,7 +26,38 @@ internal class RemoteLibrary @Inject constructor(private val gateway: Gateway, p
         data.rows("songlist").mapNotNull { it.song()?.copy(isLiked = true) }.page(page, size, data.long("total_song_num"))
     }
 
-    suspend fun setLiked(song: Song, liked: Boolean) = editTracks(LIKED_DIRECTORY, 0, listOf(song), liked)
+    suspend fun setLiked(song: Song, liked: Boolean) = account.authorized(readOnly = false) { session ->
+        val resolvedSong = if (song.id > 0L) song else resolveQqSongId(song, session) ?: song
+        val likedTid = resolveLikedTid(session)
+        editTracks(LIKED_DIRECTORY, likedTid, listOf(resolvedSong), liked, session)
+    }
+
+    private suspend fun resolveLikedTid(session: MusicSession): Long {
+        cachedLikedTid?.takeIf { it.first == session.id && it.second > 0L }?.let { return it.second }
+        val tid = runCatching {
+            own(session).firstOrNull { it.directoryId == LIKED_DIRECTORY }?.id?.toLongOrNull()
+        }.getOrNull() ?: 0L
+        if (tid > 0L) cachedLikedTid = session.id to tid
+        return tid
+    }
+
+    private suspend fun resolveQqSongId(song: Song, session: MusicSession): Song? {
+        val cleanMid = song.mid.trim()
+        if (cleanMid.isBlank() || cleanMid.contains('_')) return null
+        return runCatching {
+            val data = gateway.call(
+                module = "music.trackInfo.UniformRuleCtrl",
+                method = "CgiGetTrackInfo",
+                parameters = buildJsonObject {
+                    putJsonArray("mids") { add(cleanMid) }
+                    putJsonArray("types") { add(0) }
+                },
+                session = session,
+            )
+            val id = data.array("tracks").objects().firstOrNull()?.long("id") ?: 0L
+            if (id > 0L) song.copy(id = id) else null
+        }.getOrNull()
+    }
 
     suspend fun ownPlaylists(page: Int, size: Int): Page<Playlist> = account.authorized { session ->
         own(session).filter { it.directoryId != LIKED_DIRECTORY }.slice(page, size)

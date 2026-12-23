@@ -201,14 +201,17 @@ fun FluidAuroraBackground(
     motionQuality: MotionQuality,
     modifier: Modifier = Modifier,
     audioEnergy: Float = 0f,
+    audioEnergyProvider: (() -> Float)? = null,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    val c1 by animateColorAsState(atmosphere.primary, tween(850), label = "auroraC1")
-    val c2 by animateColorAsState(atmosphere.secondary, tween(850), label = "auroraC2")
-    val c3 by animateColorAsState(atmosphere.tertiary, tween(850), label = "auroraC3")
-    val c4 by animateColorAsState(atmosphere.accent, tween(850), label = "auroraC4")
+    val c1State = animateColorAsState(atmosphere.primary, tween(850), label = "auroraC1")
+    val c2State = animateColorAsState(atmosphere.secondary, tween(850), label = "auroraC2")
+    val c3State = animateColorAsState(atmosphere.tertiary, tween(850), label = "auroraC3")
+    val c4State = animateColorAsState(atmosphere.accent, tween(850), label = "auroraC4")
 
-    var time by remember { mutableFloatStateOf(0f) }
+    // Keep animation clock inside State so ONLY Canvas DrawScope invalidates (zero recompositions!)
+    // Throttle ambient fluid warp to ~30fps: silky identical visual with 75% less full-screen GPU load.
+    val timeState = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(lifecycleOwner, isPlaying, motionQuality) {
         val speed = when {
             motionQuality == MotionQuality.BALANCED && !isPlaying -> 0.15f
@@ -216,43 +219,54 @@ fun FluidAuroraBackground(
             isPlaying -> 1.15f
             else -> 0.36f
         }
+        val minFrameStepNs = if (motionQuality == MotionQuality.RICH) 30_000_000L else 42_000_000L
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var lastNanos = 0L
+            var lastEmitNanos = 0L
             while (isActive) {
                 val frameTime = withFrameNanos { it }
-                if (lastNanos != 0L) {
-                    val dt = ((frameTime - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
-                    time += dt * speed
+                if (lastNanos != 0L && (frameTime - lastEmitNanos) >= minFrameStepNs) {
+                    val dt = ((frameTime - lastNanos) / 1_000_000_000f).coerceAtMost(0.08f)
+                    timeState.floatValue += dt * speed
+                    lastNanos = frameTime
+                    lastEmitNanos = frameTime
+                } else if (lastNanos == 0L) {
+                    lastNanos = frameTime
+                    lastEmitNanos = frameTime
                 }
-                lastNanos = frameTime
             }
         }
     }
 
+    val readEnergy = audioEnergyProvider ?: { audioEnergy }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        AgslFluidMeshCanvas(c1, c2, c3, c4, time, audioEnergy, modifier)
+        AgslFluidMeshCanvas(c1State, c2State, c3State, c4State, { timeState.floatValue }, readEnergy, modifier)
     } else {
-        FallbackFluidMeshCanvas(c1, c2, c3, c4, time, modifier)
+        FallbackFluidMeshCanvas(c1State, c2State, c3State, c4State, { timeState.floatValue }, modifier)
     }
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
 private fun AgslFluidMeshCanvas(
-    c1: Color,
-    c2: Color,
-    c3: Color,
-    c4: Color,
-    time: Float,
-    audioEnergy: Float,
+    c1State: State<Color>,
+    c2State: State<Color>,
+    c3State: State<Color>,
+    c4State: State<Color>,
+    timeProvider: () -> Float,
+    energyProvider: () -> Float,
     modifier: Modifier,
 ) {
     val shader = remember { RuntimeShader(HYPER_FLUID_AGSL) }
     val brush = remember(shader) { ShaderBrush(shader) }
     Canvas(modifier = modifier.fillMaxSize()) {
+        val c1 = c1State.value
+        val c2 = c2State.value
+        val c3 = c3State.value
+        val c4 = c4State.value
         shader.setFloatUniform("uResolution", size.width, size.height)
-        shader.setFloatUniform("uTime", time)
-        shader.setFloatUniform("uEnergy", audioEnergy.coerceIn(0f, 1.2f))
+        shader.setFloatUniform("uTime", timeProvider())
+        shader.setFloatUniform("uEnergy", energyProvider().coerceIn(0f, 1.2f))
         shader.setFloatUniform("uColor1", c1.red, c1.green, c1.blue, 1f)
         shader.setFloatUniform("uColor2", c2.red, c2.green, c2.blue, 1f)
         shader.setFloatUniform("uColor3", c3.red, c3.green, c3.blue, 1f)
@@ -263,16 +277,20 @@ private fun AgslFluidMeshCanvas(
 
 @Composable
 private fun FallbackFluidMeshCanvas(
-    c1: Color,
-    c2: Color,
-    c3: Color,
-    c4: Color,
-    time: Float,
+    c1State: State<Color>,
+    c2State: State<Color>,
+    c3State: State<Color>,
+    c4State: State<Color>,
+    timeProvider: () -> Float,
     modifier: Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize().background(Color(0xFF0B0E16))) {
         Canvas(Modifier.fillMaxSize()) {
-            val t = time * 0.25f
+            val c1 = c1State.value
+            val c2 = c2State.value
+            val c3 = c3State.value
+            val c4 = c4State.value
+            val t = timeProvider() * 0.25f
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(c1.copy(alpha = 0.88f), Color.Transparent),

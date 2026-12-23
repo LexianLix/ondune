@@ -116,6 +116,7 @@ interface MultiPlatformRepository {
 
 interface LibraryRepository {
     val recentPlays: Flow<List<RecentPlay>>
+    val likedMids: StateFlow<Set<String>>
     suspend fun likedSongs(page: Int = 1, pageSize: Int = 30): Page<Song>
     suspend fun setLiked(song: Song, liked: Boolean)
     suspend fun ownPlaylists(page: Int = 1, pageSize: Int = 30): Page<Playlist>

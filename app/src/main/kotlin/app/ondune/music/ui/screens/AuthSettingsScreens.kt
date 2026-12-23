@@ -110,6 +110,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1028,19 +1029,34 @@ fun AccountScreen(
                                     }
                                 }
 
+                                var showInAppCaptcha by remember { mutableStateOf(false) }
+                                LaunchedEffect(ui.captchaSecurityUrl) {
+                                    if (!ui.captchaSecurityUrl.isNullOrBlank()) {
+                                        showInAppCaptcha = true
+                                    }
+                                }
+
+                                if (showInAppCaptcha && !ui.captchaSecurityUrl.isNullOrBlank()) {
+                                    InAppSecurityCaptchaDialog(
+                                        securityUrl = ui.captchaSecurityUrl!!,
+                                        accent = palette.accent,
+                                        onVerified = {
+                                            showInAppCaptcha = false
+                                            viewModel.sendPhoneCode(phoneInput, countryCode.toIntOrNull() ?: 86)
+                                        },
+                                        onDismiss = { showInAppCaptcha = false },
+                                    )
+                                }
+
                                 if (!ui.captchaSecurityUrl.isNullOrBlank()) {
                                     OutlinedButton(
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ui.captchaSecurityUrl)))
-                                            }
-                                        },
+                                        onClick = { showInAppCaptcha = true },
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("在浏览器中完成安全验证")
+                                        Text("在应用内完成安全验证")
                                     }
                                 }
 
