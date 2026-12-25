@@ -1,5 +1,6 @@
 package app.ondune.music.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -9,6 +10,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import app.ondune.music.ui.theme.OnduneEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -187,16 +195,15 @@ fun HomeScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Global 3-Channel Spatial Color Wash (smoothly shifts atmosphere when switching 音乐/播客/听书)
+        // Whisper-quiet 3-Channel Spatial Header Halo (never stains the page body!)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(340.dp)
+                .height(220.dp)
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            ambientAccent.copy(alpha = if (palette.isDark) 0.24f else 0.14f),
-                            ambientAccent.copy(alpha = if (palette.isDark) 0.08f else 0.04f),
+                            ambientAccent.copy(alpha = if (palette.isDark) 0.12f else 0.055f),
                             Color.Transparent,
                         )
                     )
@@ -287,74 +294,87 @@ fun HomeScreen(
                 }
             }
 
-            if (activeChannel == 1) {
-                item("channel_podcast_live") {
-                    PodcastChannelSection(
-                        state = state,
-                        feeds = podcastFeeds,
-                        currentSongMid = currentSongMid,
-                        isPlaying = isPlaying,
-                        onSubscribeUrl = { url -> viewModel.subscribePodcast(url, onMessage) },
-                        onRefreshFeed = { fid -> viewModel.refreshPodcast(fid, onMessage) },
-                        onUnsubscribeFeed = { fid, t -> viewModel.unsubscribePodcast(fid, t, onMessage) },
-                        onImportOpml = { xml -> viewModel.importOpml(xml, onMessage) },
-                        onExportOpml = viewModel::exportOpml,
-                        onSearchDirectory = { q -> viewModel.searchPodcasts(q, onMessage) },
-                        onPlayEpisodes = onPlayOrExpand,
-                        onSongMore = onSongMore,
-                        onOpenFeed = { feed ->
-                            onOpenCollection(
-                                CollectionKind.PODCAST,
-                                feed.id,
-                                feed.title,
-                                feed.author.ifBlank { "${feed.episodes.size} 集" },
-                                feed.coverUrl,
-                                false,
-                                false,
+            if (activeChannel == 1 || activeChannel == 2) {
+                item("channel_animated_stage") {
+                    AnimatedContent(
+                        targetState = activeChannel,
+                        transitionSpec = {
+                            val dir = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(tween(280, easing = OnduneEasing.DrawerOut)) { (it * 0.18f * dir).toInt() } +
+                                scaleIn(tween(280, easing = OnduneEasing.ExpoOut), initialScale = 0.975f) +
+                                fadeIn(tween(200))) togetherWith
+                                (slideOutHorizontally(tween(220, easing = OnduneEasing.ExpoOut)) { (-it * 0.12f * dir).toInt() } +
+                                    fadeOut(tween(150)))
+                        },
+                        label = "homeChannelMorph",
+                    ) { ch ->
+                        if (ch == 1) {
+                            PodcastChannelSection(
+                                state = state,
+                                feeds = podcastFeeds,
+                                currentSongMid = currentSongMid,
+                                isPlaying = isPlaying,
+                                onSubscribeUrl = { url -> viewModel.subscribePodcast(url, onMessage) },
+                                onRefreshFeed = { fid -> viewModel.refreshPodcast(fid, onMessage) },
+                                onUnsubscribeFeed = { fid, t -> viewModel.unsubscribePodcast(fid, t, onMessage) },
+                                onImportOpml = { xml -> viewModel.importOpml(xml, onMessage) },
+                                onExportOpml = viewModel::exportOpml,
+                                onSearchDirectory = { q -> viewModel.searchPodcasts(q, onMessage) },
+                                onPlayEpisodes = onPlayOrExpand,
+                                onSongMore = onSongMore,
+                                onOpenFeed = { feed ->
+                                    onOpenCollection(
+                                        CollectionKind.PODCAST,
+                                        feed.id,
+                                        feed.title,
+                                        feed.author.ifBlank { "${feed.episodes.size} 集" },
+                                        feed.coverUrl,
+                                        false,
+                                        false,
+                                    )
+                                },
+                                onMessage = onMessage,
                             )
-                        },
-                        onMessage = onMessage,
-                    )
-                }
-            } else if (activeChannel == 2) {
-                item("channel_audiobook_live") {
-                    AudiobookChannelSection(
-                        state = state,
-                        feeds = podcastFeeds,
-                        progressMap = audiobookProgress,
-                        onEnsureHotLoaded = { viewModel.loadXimalayaHotIfNeeded(force = false) },
-                        onSelectGenre = viewModel::selectXimalayaGenre,
-                        onSearchXimalaya = { q -> viewModel.searchXimalaya(q, onMessage) },
-                        onOpenAlbumPreview = { item ->
-                            val normId = if (item.id.startsWith("xm_")) item.id else "xm_${item.feedUrl}"
-                            onOpenCollection(
-                                CollectionKind.AUDIOBOOK,
-                                normId,
-                                item.title,
-                                item.author,
-                                item.coverUrl,
-                                false,
-                                false,
+                        } else {
+                            AudiobookChannelSection(
+                                state = state,
+                                feeds = podcastFeeds,
+                                progressMap = audiobookProgress,
+                                onEnsureHotLoaded = { viewModel.loadXimalayaHotIfNeeded(force = false) },
+                                onSelectGenre = viewModel::selectXimalayaGenre,
+                                onSearchXimalaya = { q -> viewModel.searchXimalaya(q, onMessage) },
+                                onOpenAlbumPreview = { item ->
+                                    val normId = if (item.id.startsWith("xm_")) item.id else "xm_${item.feedUrl}"
+                                    onOpenCollection(
+                                        CollectionKind.AUDIOBOOK,
+                                        normId,
+                                        item.title,
+                                        item.author,
+                                        item.coverUrl,
+                                        false,
+                                        false,
+                                    )
+                                },
+                                onToggleBookshelf = { item ->
+                                    viewModel.toggleBookshelfItem(item, onMessage)
+                                },
+                                onOpenFeed = { feed ->
+                                    onOpenCollection(
+                                        CollectionKind.AUDIOBOOK,
+                                        feed.id,
+                                        feed.title,
+                                        feed.author.ifBlank { "${feed.episodes.size} 集" },
+                                        feed.coverUrl,
+                                        false,
+                                        false,
+                                    )
+                                },
+                                onRefreshFeed = { fid -> viewModel.refreshPodcast(fid, onMessage) },
+                                onUnsubscribeFeed = { fid, t -> viewModel.unsubscribePodcast(fid, t, onMessage) },
+                                onOpenAccount = onOpenAccount,
                             )
-                        },
-                        onToggleBookshelf = { item ->
-                            viewModel.toggleBookshelfItem(item, onMessage)
-                        },
-                        onOpenFeed = { feed ->
-                            onOpenCollection(
-                                CollectionKind.AUDIOBOOK,
-                                feed.id,
-                                feed.title,
-                                feed.author.ifBlank { "${feed.episodes.size} 集" },
-                                feed.coverUrl,
-                                false,
-                                false,
-                            )
-                        },
-                        onRefreshFeed = { fid -> viewModel.refreshPodcast(fid, onMessage) },
-                        onUnsubscribeFeed = { fid, t -> viewModel.unsubscribePodcast(fid, t, onMessage) },
-                        onOpenAccount = onOpenAccount,
-                    )
+                        }
+                    }
                 }
             } else if (state.loading) {
                 item("home_skeleton") { HomeLoadingSkeleton() }
@@ -376,10 +396,14 @@ fun HomeScreen(
             } else {
                 val feed = state.feed
                 val dailyOrNew = feed.daily.ifEmpty { feed.newSongs.take(30) }
-                // Merge radar + daily + newSongs (deduplicated) so "为你推荐" ALWAYS has 18 songs (6 swipeable columns) instead of 5!
-                val radarOrFallback = (feed.radar + feed.daily + feed.newSongs)
+                val heroLeadMid = dailyOrNew.firstOrNull()?.mid
+                // Deduplicate Hero cover vs Daily card vs "为你推荐" so the same album cover NEVER repeats 3x on screen!
+                val dailyCardCover = dailyOrNew.firstOrNull { it.mid != heroLeadMid && !it.coverUrl.isNullOrBlank() }?.coverUrl
+                    ?: feed.newAlbums.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
+                    ?: dailyOrNew.firstOrNull()?.coverUrl
+                val rawPool = (feed.radar + dailyOrNew.drop(1) + feed.newSongs + dailyOrNew.take(1))
                     .distinctBy { it.mid }
-                    .take(18)
+                val radarOrFallback = rawPool.take(18)
 
                 // Full-Bleed Editorial Magazine Hero Carousel (Parallax Stretch + AGSL Liquid Glass Overlay)
                 item("home_editorial_hero_stage") {
@@ -429,8 +453,8 @@ fun HomeScreen(
                         DailyRecommendationCard(
                             dayOfMonth = dayOfMonth,
                             count = dailyOrNew.size,
-                            subtitleText = "",
-                            coverUrl = dailyOrNew.firstOrNull()?.coverUrl,
+                            subtitleText = "每日 ${dailyOrNew.size.coerceAtLeast(20)} 首精选",
+                            coverUrl = dailyCardCover,
                             onClick = {
                                 if (feed.daily.isNotEmpty()) {
                                     onOpenCollection(
@@ -993,13 +1017,13 @@ private fun DailyRecommendationCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 18.dp, bottomStart = 20.dp, bottomEnd = 30.dp)
+    val shape = RoundedCornerShape(20.dp)
     Box(
         modifier = modifier
-            .shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = 0.24f))
+            .shadow(12.dp, shape, ambientColor = Color.Black.copy(alpha = 0.22f))
             .clip(shape)
             .background(Color(0xFF101218))
-            .applePressable(pressedScale = 0.95f, onClick = onClick),
+            .applePressable(pressedScale = 0.96f, onClick = onClick),
     ) {
         OnduneArtwork(
             url = coverUrl,
@@ -1143,42 +1167,46 @@ private fun GuessYouLikeCard(
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 28.dp, bottomStart = 24.dp, bottomEnd = 16.dp)
+    // Sleek Teenage-Engineering / Braun Matte Graphite "私人漫游 FM" Hardware Card (zero clashing green block!)
+    val shape = RoundedCornerShape(20.dp)
+    val accent = OnduneColors.current.accent
     val waveTransition = rememberInfiniteTransition(label = "radarWave")
-    val wavePhase by waveTransition.animateFloat(
+    val wavePhaseState = waveTransition.animateFloat(
         initialValue = 0f,
         targetValue = (Math.PI * 2.0).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(2600, easing = FastOutSlowInEasing),
+            animation = tween(2400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "wavePhase",
     )
     Box(
         modifier = modifier
-            .shadow(14.dp, shape, ambientColor = Color(0xFF0B6B53).copy(alpha = 0.42f))
+            .shadow(12.dp, shape, ambientColor = Color.Black.copy(alpha = 0.26f))
             .clip(shape)
             .background(
                 Brush.linearGradient(
-                    colors = listOf(Color(0xFF178B6B), Color(0xFF0C5F49), Color(0xFF073B2E))
+                    colors = listOf(Color(0xFF1E2029), Color(0xFF13151C), Color(0xFF0C0E14))
                 )
             )
-            .applePressable(pressedScale = 0.95f, onClick = onClick),
+            .border(0.7.dp, Color.White.copy(alpha = 0.12f), shape)
+            .applePressable(pressedScale = 0.96f, onClick = onClick),
     ) {
-        // Living breathing sculptural soundwave bars
+        // Living precision hardware spectrum bars (read in DrawScope: 0 recompositions!)
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val baseHeights = listOf(0.28f, 0.46f, 0.68f, 0.54f, 0.36f)
-            val barW = size.width * 0.088f
-            val gap = size.width * 0.044f
+            val phase = wavePhaseState.value
+            val baseHeights = listOf(0.32f, 0.56f, 0.82f, 0.62f, 0.44f, 0.70f, 0.38f)
+            val barW = size.width * 0.055f
+            val gap = size.width * 0.036f
             val totalW = baseHeights.size * barW + (baseHeights.size - 1) * gap
             val startX = size.width - totalW - size.width * 0.10f
             val centerY = size.height * 0.48f
             baseHeights.forEachIndexed { idx, frac ->
-                val pulse = 0.78f + 0.28f * sin(wavePhase + idx * 0.95f)
-                val h = size.height * 0.34f * frac * pulse
+                val pulse = 0.72f + 0.34f * sin(phase + idx * 0.85f)
+                val h = size.height * 0.30f * frac * pulse
                 val x = startX + idx * (barW + gap)
                 drawRoundRect(
-                    color = Color(0xFF7BF2B8).copy(alpha = 0.26f + idx * 0.09f),
+                    color = if (idx == 2 || idx == 5) accent.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.22f + idx * 0.04f),
                     topLeft = Offset(x, centerY - h / 2f),
                     size = Size(barW, h),
                     cornerRadius = CornerRadius(barW / 2f, barW / 2f),
@@ -1191,11 +1219,10 @@ private fun GuessYouLikeCard(
                 .padding(14.dp)
                 .size(34.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.22f))
-                .border(0.6.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                .background(Color.White),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF121318), modifier = Modifier.size(20.dp))
         }
         Row(
             modifier = Modifier
@@ -1204,25 +1231,32 @@ private fun GuessYouLikeCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Favorite,
-                contentDescription = null,
-                tint = Color(0xFFECFFF5),
-                modifier = Modifier.size(32.dp),
-            )
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accent.copy(alpha = 0.20f))
+                    .border(0.6.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = "FM · 漫游",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = accent,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFECFFF5).copy(alpha = 0.92f))
+                    .background(Color.White.copy(alpha = 0.12f))
                     .applePressable(pressedScale = 0.86f, onClick = onMoreClick),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreHoriz,
                     contentDescription = "查看列表",
-                    tint = Color(0xFF0B4F3D),
-                    modifier = Modifier.size(20.dp),
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -1232,9 +1266,15 @@ private fun GuessYouLikeCard(
                 .padding(16.dp),
         ) {
             Text(
-                text = "猜你喜欢",
-                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp, fontWeight = FontWeight.ExtraBold),
-                color = Color(0xFFF0FFF8),
+                text = "私人漫游",
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, fontWeight = FontWeight.ExtraBold),
+                color = Color.White,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "无限相似声场",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.65f),
             )
         }
     }

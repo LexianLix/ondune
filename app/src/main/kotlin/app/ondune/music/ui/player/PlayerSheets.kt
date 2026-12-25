@@ -1,5 +1,12 @@
 package app.ondune.music.ui.player
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,7 +15,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.input.pointer.pointerInput
+import app.ondune.music.ui.theme.OnduneEasing
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
@@ -476,6 +485,7 @@ fun AudioFxSheet(
     val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
     val timerOptions = listOf(null to "关闭", 15L to "15 分钟", 30L to "30 分钟", 45L to "45 分钟", 60L to "60 分钟")
     val crossfadeOptions = listOf(0 to "关闭", 2 to "2s", 4 to "4s", 6 to "6s", 8 to "8s")
+    var fxTab by remember { mutableIntStateOf(0) } // 0 = 声场增强, 1 = 均衡器 EQ, 2 = 耳机与定时
     var showCustomEq by remember(playback.equalizerPreset) {
         mutableStateOf(playback.equalizerPreset == OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID)
     }
@@ -498,11 +508,11 @@ fun AudioFxSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 640.dp)
+                .heightIn(max = 650.dp)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -511,7 +521,7 @@ fun AudioFxSheet(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(
-                        text = "32-bit DSP 音效与声场",
+                        text = "32-bit DSP 调音台",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = palette.textPrimary,
                     )
@@ -563,521 +573,552 @@ fun AudioFxSheet(
                 }
             }
 
-            // 32-bit Stereo Soundstage + Sub-Bass Punch + BS2B Crossfeed (Immediate audible difference!)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.surfaceElevated)
-                    .border(0.6.dp, palette.glassBorder, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                var widthSlider by remember(playback.stereoWidth) { mutableStateOf(playback.stereoWidth) }
-                var bassSlider by remember(playback.bassBoostDb) { mutableStateOf(playback.bassBoostDb) }
-
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "立体声场宽度 (Mid/Side)",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = palette.textPrimary,
-                        )
-                        Text(
-                            text = when {
-                                widthSlider > 1.35f -> "厅堂环绕 ${String.format(Locale.US, "%.2fx", widthSlider)}"
-                                widthSlider > 1.05f -> "宽广 ${String.format(Locale.US, "%.2fx", widthSlider)}"
-                                widthSlider < 0.92f -> "人声聚拢 ${String.format(Locale.US, "%.2fx", widthSlider)}"
-                                else -> "原声 1.00x"
-                            },
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (kotlin.math.abs(widthSlider - 1f) > 0.04f) palette.accent else palette.textSecondary,
-                        )
-                    }
-                    Slider(
-                        value = widthSlider,
-                        onValueChange = {
-                            widthSlider = it
-                            onSelectStereoWidth(it)
-                        },
-                        valueRange = 0.50f..1.65f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.accent,
-                            activeTrackColor = palette.accent,
-                            inactiveTrackColor = palette.divider,
-                        ),
-                    )
-                }
-
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "超重低音冲击 (72Hz Sub-Bass)",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = palette.textPrimary,
-                        )
-                        Text(
-                            text = if (bassSlider >= 0.25f) "+${String.format(Locale.US, "%.1f", bassSlider)} dB" else "关闭",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (bassSlider >= 0.25f) palette.accent else palette.textSecondary,
-                        )
-                    }
-                    Slider(
-                        value = bassSlider,
-                        onValueChange = {
-                            bassSlider = it
-                            onSelectBassBoostDb(it)
-                        },
-                        valueRange = 0f..10f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.accent,
-                            activeTrackColor = palette.accent,
-                            inactiveTrackColor = palette.divider,
-                        ),
-                    )
-                }
-
-                HorizontalDivider(color = palette.divider, thickness = 0.5.dp)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "BS2B 耳机自然声场串扰 (Crossfeed)",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = palette.textPrimary,
-                        )
-                        Text(
-                            text = "模拟近场音箱自然声波交汇，缓解戴耳机久听疲劳",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (playback.crossfeedEnabled) palette.accent else palette.textSecondary,
-                        )
-                    }
-                    LiquidOpticsToggle(
-                        checked = playback.crossfeedEnabled,
-                        onCheckedChange = onToggleCrossfeed,
-                        accentColor = palette.accent,
-                    )
-                }
-            }
-
-            // Smart LUFS Volume Leveling (ITU-R BS.1770-4)
+            // Clean 3-Tab Precision Console Switcher (eliminates endless 30-chip scroll wall!)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(palette.surfaceElevated)
-                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "智能响度均衡 (LUFS ${dspTelemetry.targetLufs.toInt()} dB)",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.textPrimary,
-                    )
-                    Text(
-                        text = if (dspTelemetry.loudnessLeveling) {
-                            val gainSign = if (dspTelemetry.appliedGainDb >= 0f) "+" else ""
-                            "实时 ${String.format(Locale.US, "%.1f", dspTelemetry.measuredLufs)} LUFS · 补偿 $gainSign${String.format(Locale.US, "%.1f", dspTelemetry.appliedGainDb)} dB"
-                        } else {
-                            "自动平衡不同曲目音量落差（音乐 -14 / 播客听书 -16 LUFS）"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (dspTelemetry.loudnessLeveling) palette.accent else palette.textSecondary,
-                    )
-                }
-                LiquidOpticsToggle(
-                    checked = dspTelemetry.loudnessLeveling,
-                    onCheckedChange = onToggleLoudnessLeveling,
-                    accentColor = palette.accent,
-                )
-            }
-
-            // Per-Bluetooth / Audio Output Device EQ Auto-Memory
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.surfaceElevated)
-                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "当前设备独立音效记忆 · ${playback.activeAudioDeviceName}",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = if (playback.deviceEqMemoryEnabled) {
-                            val activeEqName = AutoEqCatalog.findById(playback.activeAutoEqId)?.displayName
-                            if (activeEqName != null) "已绑定 AutoEQ：$activeEqName，重连自动切换"
-                            else "自动记住每副蓝牙耳机 / 扬声器的专属 EQ 与响度设置"
-                        } else {
-                            "已关闭，所有输出设备共用同一套音效"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (playback.deviceEqMemoryEnabled) palette.accent else palette.textSecondary,
-                    )
-                }
-                LiquidOpticsToggle(
-                    checked = playback.deviceEqMemoryEnabled,
-                    onCheckedChange = onToggleDeviceEqMemory,
-                    accentColor = palette.accent,
-                )
-            }
-
-            // Headphone Disconnect Anti-Leak Guard + Auto-Resume
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.surfaceElevated)
-                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "耳机重连自动续播",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.textPrimary,
-                    )
-                    Text(
-                        text = "拔出耳机默认零延迟防漏音暂停；开启后重连自动柔滑渐入续播",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (playback.headphoneAutoResume) palette.accent else palette.textSecondary,
-                    )
-                }
-                LiquidOpticsToggle(
-                    checked = playback.headphoneAutoResume,
-                    onCheckedChange = onToggleHeadphoneAutoResume,
-                    accentColor = palette.accent,
-                )
-            }
-
-            // Skip Silence (Long-Form Podcast / Audiobook Optimization)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.surfaceElevated)
-                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "跳过静音 (Skip Silence)",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.textPrimary,
-                    )
-                    Text(
-                        text = "播客 / 听书自动略过空白停顿，收听更高效",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (playback.skipSilence) palette.accent else palette.textSecondary,
-                    )
-                }
-                LiquidOpticsToggle(
-                    checked = playback.skipSilence,
-                    onCheckedChange = onToggleSkipSilence,
-                    accentColor = palette.accent,
-                )
-            }
-
-            // True Smooth Crossfade (0..8s)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("切歌淡入淡出 (Crossfade)", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    crossfadeOptions.forEach { (sec, label) ->
-                        SheetOptionChip(
-                            label = label,
-                            active = playback.crossfadeSeconds == sec,
-                            onClick = { onSelectCrossfadeSeconds(sec) },
-                        )
-                    }
-                }
-            }
-
-            // Audio-Reactive AGSL Vinyl & Aurora intensity
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("流体黑胶与极光音频律动", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AudioReactiveMode.entries.forEach { mode ->
-                        SheetOptionChip(
-                            label = mode.label,
-                            active = audioReactiveMode == mode,
-                            onClick = { onSelectAudioReactiveMode(mode) },
-                        )
-                    }
-                }
-            }
-
-            // AutoEQ Headphone Calibration (Harman Target 10-Band)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("AutoEQ 耳机频响校准", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
-                    TextButton(
-                        onClick = { showAllAutoEq = !showAllAutoEq },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Text(
-                            text = if (showAllAutoEq) "收起列表" else "全部 ${AutoEqCatalog.profiles.size} 款耳机",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.accent,
-                        )
-                    }
-                }
-                if (suggestedAutoEq != null && playback.activeAutoEqId != suggestedAutoEq.id) {
-                    SheetOptionChip(
-                        label = "一键匹配当前耳机：${suggestedAutoEq.displayName}",
-                        active = true,
-                        onClick = {
-                            localGains = suggestedAutoEq.gainsDb
-                            onSelectAutoEq(suggestedAutoEq.id)
-                        },
-                    )
-                }
-                if (showAllAutoEq) {
-                    OutlinedTextField(
-                        value = autoEqQuery,
-                        onValueChange = { autoEqQuery = it },
-                        placeholder = { Text("搜索品牌或型号（如 AirPods / Sony / 水月雨 / HD650）") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                val visibleProfiles = remember(showAllAutoEq, autoEqQuery) {
-                    if (showAllAutoEq) AutoEqCatalog.search(autoEqQuery)
-                    else AutoEqCatalog.profiles.take(7)
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (playback.activeAutoEqId != null) {
-                        SheetOptionChip(
-                            label = "关闭校准",
-                            active = false,
-                            onClick = { onSelectAutoEq(null) },
-                        )
-                    }
-                    visibleProfiles.forEach { profile ->
-                        val active = playback.activeAutoEqId == profile.id
-                        SheetOptionChip(
-                            label = profile.displayName,
-                            active = active,
-                            onClick = {
-                                localGains = profile.gainsDb
-                                onSelectAutoEq(if (active) null else profile.id)
-                            },
-                        )
-                    }
-                }
-            }
-
-            // 32-bit Native DSP Equalizer Presets + 10-Band Custom Parametric EQ
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("原生 DSP 均衡器", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SheetOptionChip(
-                        label = "原声直通",
-                        active = playback.equalizerPreset == null && !showCustomEq,
-                        onClick = {
-                            showCustomEq = false
-                            onSelectEqualizer(null)
-                        },
-                    )
-                    presets.forEach { preset ->
-                        SheetOptionChip(
-                            label = preset.name,
-                            active = playback.equalizerPreset == preset.id && !showCustomEq,
-                            onClick = {
-                                showCustomEq = false
-                                onSelectEqualizer(preset.id)
-                            },
-                        )
-                    }
-                    SheetOptionChip(
-                        label = "自定义 10 段",
-                        active = showCustomEq || playback.equalizerPreset == OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID,
-                        onClick = {
-                            showCustomEq = true
-                            onUpdateCustomEqGains(localGains)
-                        },
-                    )
-                }
-
-                if (showCustomEq) {
-                    Column(
+                listOf("声场增强", "均衡器 EQ", "耳机与定时").forEachIndexed { idx, title ->
+                    val active = fxTab == idx
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(palette.surfaceElevated)
-                            .border(0.6.dp, palette.glassBorder, RoundedCornerShape(18.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .weight(1f)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(if (active) palette.primaryButtonBg else Color.Transparent)
+                            .applePressable(pressedScale = 0.96f) { fxTab = idx }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        // Headphone Quick Curves
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(
-                                "AirPods 通透" to listOf(2.5f, 2.0f, 1.0f, 0f, -0.5f, 0.5f, 1.5f, 2.5f, 2.0f, 1.5f),
-                                "Sony 浑厚" to listOf(4.0f, 3.5f, 2.0f, 0.5f, -0.5f, 0f, 1.0f, 1.5f, 1.0f, 0.5f),
-                                "哈曼参考" to listOf(3.0f, 2.0f, 0.5f, -0.5f, 0f, 0.5f, 1.5f, 2.0f, 1.0f, 0f),
-                                "全部归零" to List(10) { 0f },
-                            ).forEach { (name, curve) ->
-                                SheetOptionChip(
-                                    label = name,
-                                    active = false,
-                                    onClick = {
-                                        localGains = curve
-                                        onUpdateCustomEqGains(curve)
-                                    },
-                                )
-                            }
-                        }
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = if (active) palette.primaryButtonFg else palette.textSecondary,
+                        )
+                    }
+                }
+            }
 
-                        // Real-time Smooth Parametric Frequency Response Curve Preview
-                        val accentColor = palette.accent
-                        val dividerColor = palette.divider
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(86.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(palette.surface),
-                        ) {
-                            val w = size.width
-                            val h = size.height
-                            val midY = h * 0.5f
-                            drawLine(dividerColor, Offset(0f, midY), Offset(w, midY), strokeWidth = 1f)
-                            val pts = localGains.mapIndexed { i, db ->
-                                val x = (i.toFloat() / 9f) * (w - 28f) + 14f
-                                val y = midY - (db.coerceIn(-12f, 12f) / 12f) * (h * 0.40f)
-                                Offset(x, y)
-                            }
-                            val strokePath = Path().apply {
-                                moveTo(pts.first().x, pts.first().y)
-                                for (i in 0 until pts.lastIndex) {
-                                    val midX = (pts[i].x + pts[i + 1].x) * 0.5f
-                                    cubicTo(midX, pts[i].y, midX, pts[i + 1].y, pts[i + 1].x, pts[i + 1].y)
+            AnimatedContent(
+                targetState = fxTab,
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(240, easing = OnduneEasing.DrawerOut)) { (it * 0.16f * dir).toInt() } +
+                        fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(180, easing = OnduneEasing.ExpoOut)) { (-it * 0.10f * dir).toInt() } +
+                            fadeOut(tween(120)))
+                },
+                label = "dspConsoleTab",
+            ) { tab ->
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    when (tab) {
+                        // TAB 0: Soundstage, Sub-Bass, Crossfeed, LUFS & Visual Reactivity
+                        0 -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(palette.surfaceElevated)
+                                    .border(0.6.dp, palette.glassBorder, RoundedCornerShape(18.dp))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                var widthSlider by remember(playback.stereoWidth) { mutableStateOf(playback.stereoWidth) }
+                                var bassSlider by remember(playback.bassBoostDb) { mutableStateOf(playback.bassBoostDb) }
+
+                                Column {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "立体声场宽度 (Mid/Side)",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = palette.textPrimary,
+                                        )
+                                        Text(
+                                            text = when {
+                                                widthSlider > 1.35f -> "厅堂环绕 ${String.format(Locale.US, "%.2fx", widthSlider)}"
+                                                widthSlider > 1.05f -> "宽广 ${String.format(Locale.US, "%.2fx", widthSlider)}"
+                                                widthSlider < 0.92f -> "人声聚拢 ${String.format(Locale.US, "%.2fx", widthSlider)}"
+                                                else -> "原声 1.00x"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (kotlin.math.abs(widthSlider - 1f) > 0.04f) palette.accent else palette.textSecondary,
+                                        )
+                                    }
+                                    Slider(
+                                        value = widthSlider,
+                                        onValueChange = {
+                                            widthSlider = it
+                                            onSelectStereoWidth(it)
+                                        },
+                                        valueRange = 0.50f..1.65f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = palette.accent,
+                                            activeTrackColor = palette.accent,
+                                            inactiveTrackColor = palette.divider,
+                                        ),
+                                    )
+                                }
+
+                                Column {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "超重低音冲击 (125Hz Sub-Bass)",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = palette.textPrimary,
+                                        )
+                                        Text(
+                                            text = if (bassSlider >= 0.25f) "+${String.format(Locale.US, "%.1f", bassSlider)} dB" else "关闭",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (bassSlider >= 0.25f) palette.accent else palette.textSecondary,
+                                        )
+                                    }
+                                    Slider(
+                                        value = bassSlider,
+                                        onValueChange = {
+                                            bassSlider = it
+                                            onSelectBassBoostDb(it)
+                                        },
+                                        valueRange = 0f..10f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = palette.accent,
+                                            activeTrackColor = palette.accent,
+                                            inactiveTrackColor = palette.divider,
+                                        ),
+                                    )
+                                }
+
+                                HorizontalDivider(color = palette.divider, thickness = 0.5.dp)
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                        Text(
+                                            text = "BS2B 耳机自然声场串扰 (Crossfeed)",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = palette.textPrimary,
+                                        )
+                                        Text(
+                                            text = "模拟近场音箱声波自然交汇，缓解戴耳机久听疲劳",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (playback.crossfeedEnabled) palette.accent else palette.textSecondary,
+                                        )
+                                    }
+                                    LiquidOpticsToggle(
+                                        checked = playback.crossfeedEnabled,
+                                        onCheckedChange = onToggleCrossfeed,
+                                        accentColor = palette.accent,
+                                    )
                                 }
                             }
-                            val fillPath = Path().apply {
-                                addPath(strokePath)
-                                lineTo(pts.last().x, h)
-                                lineTo(pts.first().x, h)
-                                close()
+
+                            // Smart LUFS Volume Leveling (ITU-R BS.1770-4)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(palette.surfaceElevated)
+                                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text(
+                                        text = "智能响度均衡 (LUFS ${dspTelemetry.targetLufs.toInt()} dB)",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = palette.textPrimary,
+                                    )
+                                    Text(
+                                        text = if (dspTelemetry.loudnessLeveling) {
+                                            val gainSign = if (dspTelemetry.appliedGainDb >= 0f) "+" else ""
+                                            "实时 ${String.format(Locale.US, "%.1f", dspTelemetry.measuredLufs)} LUFS · 补偿 $gainSign${String.format(Locale.US, "%.1f", dspTelemetry.appliedGainDb)} dB"
+                                        } else {
+                                            "自动平衡不同曲目音量落差（音乐 -14 / 播客听书 -16 LUFS）"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (dspTelemetry.loudnessLeveling) palette.accent else palette.textSecondary,
+                                    )
+                                }
+                                LiquidOpticsToggle(
+                                    checked = dspTelemetry.loudnessLeveling,
+                                    onCheckedChange = onToggleLoudnessLeveling,
+                                    accentColor = palette.accent,
+                                )
                             }
-                            drawPath(
-                                path = fillPath,
-                                brush = Brush.verticalGradient(
-                                    listOf(accentColor.copy(alpha = 0.28f), accentColor.copy(alpha = 0.02f)),
-                                ),
-                            )
-                            drawPath(
-                                path = strokePath,
-                                color = accentColor,
-                                style = Stroke(width = 3.5f, cap = StrokeCap.Round),
-                            )
-                            pts.forEach { pt ->
-                                drawCircle(accentColor, radius = 4.5f, center = pt)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("切歌淡入淡出 (Crossfade)", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    crossfadeOptions.forEach { (sec, label) ->
+                                        SheetOptionChip(
+                                            label = label,
+                                            active = playback.crossfadeSeconds == sec,
+                                            onClick = { onSelectCrossfadeSeconds(sec) },
+                                        )
+                                    }
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("视觉音频律动强度", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AudioReactiveMode.entries.forEach { mode ->
+                                        SheetOptionChip(
+                                            label = mode.label,
+                                            active = audioReactiveMode == mode,
+                                            onClick = { onSelectAudioReactiveMode(mode) },
+                                        )
+                                    }
+                                }
                             }
                         }
 
-                        // 10-Channel Analog Console Elastic Vertical Faders (ScreenBench Bulge/Elastic Slider)
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            itemsIndexed(OnduneDspAudioProcessor.CUSTOM_BAND_LABELS) { idx, freqLabel ->
-                                val db = localGains.getOrElse(idx) { 0f }
-                                ElasticEqFader(
-                                    bandLabel = freqLabel,
-                                    gainDb = db,
+                        // TAB 1: Presets + Dark OLED 10-Band Hardware Equalizer Console
+                        1 -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("风格预设", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SheetOptionChip(
+                                        label = "原声直通",
+                                        active = playback.equalizerPreset == null && !showCustomEq,
+                                        onClick = {
+                                            showCustomEq = false
+                                            onSelectEqualizer(null)
+                                        },
+                                    )
+                                    presets.forEach { preset ->
+                                        SheetOptionChip(
+                                            label = preset.name,
+                                            active = playback.equalizerPreset == preset.id && !showCustomEq,
+                                            onClick = {
+                                                showCustomEq = false
+                                                onSelectEqualizer(preset.id)
+                                            },
+                                        )
+                                    }
+                                    SheetOptionChip(
+                                        label = "自定义 10 段",
+                                        active = showCustomEq || playback.equalizerPreset == OnduneDspAudioProcessor.CUSTOM_EQ_PRESET_ID,
+                                        onClick = {
+                                            showCustomEq = true
+                                            onUpdateCustomEqGains(localGains)
+                                        },
+                                    )
+                                }
+
+                                // Precision Dark Hardware Analyzer + 10-Band Elastic Faders
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(palette.surfaceElevated)
+                                        .border(0.6.dp, palette.glassBorder, RoundedCornerShape(18.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(
+                                            "AirPods 通透" to listOf(2.5f, 2.0f, 1.0f, 0f, -0.5f, 0.5f, 1.5f, 2.5f, 2.0f, 1.5f),
+                                            "Sony 浑厚" to listOf(4.0f, 3.5f, 2.0f, 0.5f, -0.5f, 0f, 1.0f, 1.5f, 1.0f, 0.5f),
+                                            "哈曼参考" to listOf(3.0f, 2.0f, 0.5f, -0.5f, 0f, 0.5f, 1.5f, 2.0f, 1.0f, 0f),
+                                            "全部归零" to List(10) { 0f },
+                                        ).forEach { (name, curve) ->
+                                            SheetOptionChip(
+                                                label = name,
+                                                active = false,
+                                                onClick = {
+                                                    showCustomEq = true
+                                                    localGains = curve
+                                                    onUpdateCustomEqGains(curve)
+                                                },
+                                            )
+                                        }
+                                    }
+
+                                    // Matte Dark OLED Frequency Response Scope with dB Grid
+                                    val accentColor = palette.accent
+                                    Canvas(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(98.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF0E1017))
+                                            .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
+                                    ) {
+                                        val w = size.width
+                                        val h = size.height
+                                        val midY = h * 0.5f
+                                        listOf(0.22f, 0.50f, 0.78f).forEachIndexed { idx, f ->
+                                            drawLine(
+                                                color = Color.White.copy(alpha = if (idx == 1) 0.18f else 0.07f),
+                                                start = Offset(0f, h * f),
+                                                end = Offset(w, h * f),
+                                                strokeWidth = if (idx == 1) 1.2f else 0.8f,
+                                            )
+                                        }
+                                        val pts = localGains.mapIndexed { i, db ->
+                                            val x = (i.toFloat() / 9f) * (w - 28f) + 14f
+                                            val y = midY - (db.coerceIn(-12f, 12f) / 12f) * (h * 0.38f)
+                                            Offset(x, y)
+                                        }
+                                        val strokePath = Path().apply {
+                                            moveTo(pts.first().x, pts.first().y)
+                                            for (i in 0 until pts.lastIndex) {
+                                                val midX = (pts[i].x + pts[i + 1].x) * 0.5f
+                                                cubicTo(midX, pts[i].y, midX, pts[i + 1].y, pts[i + 1].x, pts[i + 1].y)
+                                            }
+                                        }
+                                        val fillPath = Path().apply {
+                                            addPath(strokePath)
+                                            lineTo(pts.last().x, h)
+                                            lineTo(pts.first().x, h)
+                                            close()
+                                        }
+                                        drawPath(
+                                            path = fillPath,
+                                            brush = Brush.verticalGradient(
+                                                listOf(accentColor.copy(alpha = 0.36f), accentColor.copy(alpha = 0.02f)),
+                                            ),
+                                        )
+                                        drawPath(
+                                            path = strokePath,
+                                            color = accentColor,
+                                            style = Stroke(width = 3.5f, cap = StrokeCap.Round),
+                                        )
+                                        pts.forEach { pt ->
+                                            drawCircle(Color.White, radius = 4.5f, center = pt)
+                                            drawCircle(accentColor, radius = 3.0f, center = pt)
+                                        }
+                                    }
+
+                                    LazyRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        itemsIndexed(OnduneDspAudioProcessor.CUSTOM_BAND_LABELS) { idx, freqLabel ->
+                                            val db = localGains.getOrElse(idx) { 0f }
+                                            ElasticEqFader(
+                                                bandLabel = freqLabel,
+                                                gainDb = db,
+                                                accentColor = palette.accent,
+                                                onGainChange = { v ->
+                                                    showCustomEq = true
+                                                    val next = localGains.toMutableList().also { it[idx] = v }
+                                                    localGains = next
+                                                    onUpdateCustomEqGains(next)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // TAB 2: AutoEQ Headphones, Device Memory, Speed & Sleep Timer
+                        else -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("AutoEQ 耳机频响校准", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary)
+                                    TextButton(
+                                        onClick = { showAllAutoEq = !showAllAutoEq },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) {
+                                        Text(
+                                            text = if (showAllAutoEq) "收起列表" else "全部 ${AutoEqCatalog.profiles.size} 款耳机",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.accent,
+                                        )
+                                    }
+                                }
+                                if (suggestedAutoEq != null && playback.activeAutoEqId != suggestedAutoEq.id) {
+                                    SheetOptionChip(
+                                        label = "一键匹配当前耳机：${suggestedAutoEq.displayName}",
+                                        active = true,
+                                        onClick = {
+                                            localGains = suggestedAutoEq.gainsDb
+                                            onSelectAutoEq(suggestedAutoEq.id)
+                                        },
+                                    )
+                                }
+                                if (showAllAutoEq) {
+                                    OutlinedTextField(
+                                        value = autoEqQuery,
+                                        onValueChange = { autoEqQuery = it },
+                                        placeholder = { Text("搜索品牌或型号（如 AirPods / Sony / 水月雨 / HD650）") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                val visibleProfiles = remember(showAllAutoEq, autoEqQuery) {
+                                    if (showAllAutoEq) AutoEqCatalog.search(autoEqQuery)
+                                    else AutoEqCatalog.profiles.take(6)
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (playback.activeAutoEqId != null) {
+                                        SheetOptionChip(
+                                            label = "关闭校准",
+                                            active = false,
+                                            onClick = { onSelectAutoEq(null) },
+                                        )
+                                    }
+                                    visibleProfiles.forEach { profile ->
+                                        val active = playback.activeAutoEqId == profile.id
+                                        SheetOptionChip(
+                                            label = profile.displayName,
+                                            active = active,
+                                            onClick = {
+                                                localGains = profile.gainsDb
+                                                onSelectAutoEq(if (active) null else profile.id)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(palette.surfaceElevated)
+                                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text(
+                                        text = "设备独立音效记忆 · ${playback.activeAudioDeviceName}",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (playback.deviceEqMemoryEnabled) "蓝牙耳机重连自动切回专属 EQ" else "已关闭",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (playback.deviceEqMemoryEnabled) palette.accent else palette.textSecondary,
+                                    )
+                                }
+                                LiquidOpticsToggle(
+                                    checked = playback.deviceEqMemoryEnabled,
+                                    onCheckedChange = onToggleDeviceEqMemory,
                                     accentColor = palette.accent,
-                                    onGainChange = { v ->
-                                        val next = localGains.toMutableList().also { it[idx] = v }
-                                        localGains = next
-                                        onUpdateCustomEqGains(next)
-                                    },
                                 )
                             }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(palette.surfaceElevated)
+                                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("耳机重连自动续播", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = palette.textPrimary)
+                                    Text("拔出防漏音暂停，重连柔滑渐入续播", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                                }
+                                LiquidOpticsToggle(
+                                    checked = playback.headphoneAutoResume,
+                                    onCheckedChange = onToggleHeadphoneAutoResume,
+                                    accentColor = palette.accent,
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(palette.surfaceElevated)
+                                    .border(0.5.dp, palette.glassBorder, RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("跳过静音 (Skip Silence)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = palette.textPrimary)
+                                    Text("播客 / 听书自动略过空白停顿", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                                }
+                                LiquidOpticsToggle(
+                                    checked = playback.skipSilence,
+                                    onCheckedChange = onToggleSkipSilence,
+                                    accentColor = palette.accent,
+                                )
+                            }
+
+                            val speedIdx = speeds.indexOfFirst { kotlin.math.abs(playback.speed - it) < 0.04f }.coerceAtLeast(2)
+                            HapticRotaryDial(
+                                steps = speeds.map { "${it}x" },
+                                selectedIndex = speedIdx,
+                                onSelectIndex = { idx -> onSelectSpeed(speeds[idx]) },
+                                label = "播放倍速 · 拨动刻度盘",
+                                accentColor = palette.accent,
+                            )
+
+                            val sleepModes = listOf(
+                                "关闭" to { onSelectSleepTimer(null) },
+                                "15分" to { onSelectSleepTimer(15L * 60_000L) },
+                                "30分" to { onSelectSleepTimer(30L * 60_000L) },
+                                "45分" to { onSelectSleepTimer(45L * 60_000L) },
+                                "60分" to { onSelectSleepTimer(60L * 60_000L) },
+                                "1集" to { onSelectSleepEpisodes(1) },
+                                "2集" to { onSelectSleepEpisodes(2) },
+                                "3集" to { onSelectSleepEpisodes(3) },
+                            )
+                            val remain = playback.sleepRemainingMs
+                            val epsLeft = playback.sleepEpisodesRemaining
+                            val activeSleepIdx = when {
+                                epsLeft == 1 || (playback.sleepEndOfTrack && epsLeft <= 0) -> 5
+                                epsLeft == 2 -> 6
+                                epsLeft >= 3 -> 7
+                                remain != null -> when {
+                                    remain <= 20 * 60_000L -> 1
+                                    remain <= 35 * 60_000L -> 2
+                                    remain <= 50 * 60_000L -> 3
+                                    else -> 4
+                                }
+                                else -> 0
+                            }
+                            val sleepLabel = when {
+                                epsLeft > 0 -> "睡眠定时 · 播完 $epsLeft 集后淡出停止"
+                                playback.sleepEndOfTrack -> "睡眠定时 · 本集播完前 15 秒平滑淡出"
+                                remain != null -> "睡眠定时 · 剩余 ${formatDurationMs(remain)}（15 秒平滑淡出）"
+                                else -> "睡眠定时 · 拨动旋钮设定（支持 15 秒淡出）"
+                            }
+                            HapticRotaryDial(
+                                steps = sleepModes.map { it.first },
+                                selectedIndex = activeSleepIdx,
+                                onSelectIndex = { idx -> sleepModes[idx].second() },
+                                label = sleepLabel,
+                                accentColor = palette.accent,
+                            )
                         }
                     }
                 }
             }
-
-            // Playback Speed: ScreenBench Haptic Rotary Dial
-            val speedIdx = speeds.indexOfFirst { kotlin.math.abs(playback.speed - it) < 0.04f }.coerceAtLeast(2)
-            HapticRotaryDial(
-                steps = speeds.map { "${it}x" },
-                selectedIndex = speedIdx,
-                onSelectIndex = { idx -> onSelectSpeed(speeds[idx]) },
-                label = "播放倍速 · 拨动刻度盘",
-                accentColor = palette.accent,
-            )
-
-            // Sleep Timer: ScreenBench Haptic Rotary Dial (Minutes + Episode Count)
-            val sleepModes = listOf(
-                "关闭" to { onSelectSleepTimer(null) },
-                "15分" to { onSelectSleepTimer(15L * 60_000L) },
-                "30分" to { onSelectSleepTimer(30L * 60_000L) },
-                "45分" to { onSelectSleepTimer(45L * 60_000L) },
-                "60分" to { onSelectSleepTimer(60L * 60_000L) },
-                "1集" to { onSelectSleepEpisodes(1) },
-                "2集" to { onSelectSleepEpisodes(2) },
-                "3集" to { onSelectSleepEpisodes(3) },
-            )
-            val remain = playback.sleepRemainingMs
-            val epsLeft = playback.sleepEpisodesRemaining
-            val activeSleepIdx = when {
-                epsLeft == 1 || (playback.sleepEndOfTrack && epsLeft <= 0) -> 5
-                epsLeft == 2 -> 6
-                epsLeft >= 3 -> 7
-                remain != null -> when {
-                    remain <= 20 * 60_000L -> 1
-                    remain <= 35 * 60_000L -> 2
-                    remain <= 50 * 60_000L -> 3
-                    else -> 4
-                }
-                else -> 0
-            }
-            val sleepLabel = when {
-                epsLeft > 0 -> "睡眠定时 · 播完 $epsLeft 集后淡出停止"
-                playback.sleepEndOfTrack -> "睡眠定时 · 本集播完前 15 秒平滑淡出"
-                remain != null -> "睡眠定时 · 剩余 ${formatDurationMs(remain)}（15 秒平滑淡出）"
-                else -> "睡眠定时 · 拨动旋钮设定（支持 15 秒淡出）"
-            }
-            HapticRotaryDial(
-                steps = sleepModes.map { it.first },
-                selectedIndex = activeSleepIdx,
-                onSelectIndex = { idx -> sleepModes[idx].second() },
-                label = sleepLabel,
-                accentColor = palette.accent,
-            )
 
             Spacer(Modifier.height(10.dp))
         }

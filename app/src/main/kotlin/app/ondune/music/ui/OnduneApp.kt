@@ -17,10 +17,17 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.launch
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.text.font.FontWeight
+import kotlin.math.absoluteValue
+import app.ondune.music.ui.theme.OnduneEasing
+import app.ondune.music.ui.theme.OnduneSprings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -164,7 +171,6 @@ fun OnduneApp(
     val webDavConfig by appViewModel.webDavConfig.collectAsStateWithLifecycle()
     val backupBusy by appViewModel.backupBusy.collectAsStateWithLifecycle()
     val enrichingLocalAudio by appViewModel.enrichingLocalAudio.collectAsStateWithLifecycle()
-    val appAudioEnergy by appViewModel.audioEnergy.collectAsStateWithLifecycle()
     val updateState by appViewModel.updateState.collectAsStateWithLifecycle()
     val shelfSongs by appViewModel.shelfSongs.collectAsStateWithLifecycle()
     val shelfLoading by appViewModel.shelfLoading.collectAsStateWithLifecycle()
@@ -245,7 +251,11 @@ fun OnduneApp(
         val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val hasMiniPlayer = playback.song != null
         val showDock = !fullPlayerOpen && !hideDockForForm && (isMainTab || hasMiniPlayer)
-        val contentBottomPadding = navBarInset + if (showDock) 104.dp else 32.dp
+        val contentBottomPadding = navBarInset + when {
+            !showDock -> 32.dp
+            hasMiniPlayer && isMainTab -> 144.dp
+            else -> 88.dp
+        }
 
         fun playOrExpand(list: List<Song>, index: Int, shuffle: Boolean = false) {
             val tapped = list.getOrNull(index)
@@ -305,12 +315,9 @@ fun OnduneApp(
                         scaleY = backdropScale
                     }
             ) {
-            // Living dynamic album-art + aurora mesh canvas behind the entire app (Haze source for all Liquid Glass cards!)
+            // Pure architectural backdrop (0fps recomposition!) with subtle top atmospheric sheen
             AppAmbientMeshBackdrop(
                 atmosphere = atmosphere,
-                coverUrl = playback.song?.coverUrl,
-                isPlaying = playback.isPlaying,
-                audioEnergy = if (playback.isPlaying) appAudioEnergy * uiPrefs.audioReactiveMode.multiplier else 0f,
                 modifier = Modifier
                     .fillMaxSize()
                     .hazeSource(state = appBackdropHaze),
@@ -323,16 +330,24 @@ fun OnduneApp(
                     .fillMaxSize()
                     .hazeSource(state = hazeState),
                 enterTransition = {
-                    slideInHorizontally(tween(290)) { it / 4 } + fadeIn(tween(220))
+                    slideInHorizontally(tween(340, easing = OnduneEasing.DrawerOut)) { (it * 0.24f).toInt() } +
+                        scaleIn(tween(340, easing = OnduneEasing.DrawerOut), initialScale = 0.965f) +
+                        fadeIn(tween(220, easing = OnduneEasing.ExpoOut))
                 },
                 exitTransition = {
-                    fadeOut(tween(180))
+                    slideOutHorizontally(tween(320, easing = OnduneEasing.DrawerOut)) { -(it * 0.08f).toInt() } +
+                        scaleOut(tween(320, easing = OnduneEasing.DrawerOut), targetScale = 0.965f) +
+                        fadeOut(tween(180))
                 },
                 popEnterTransition = {
-                    slideInHorizontally(tween(260)) { -it / 5 } + fadeIn(tween(220))
+                    slideInHorizontally(tween(300, easing = OnduneEasing.DrawerOut)) { -(it * 0.12f).toInt() } +
+                        scaleIn(tween(300, easing = OnduneEasing.DrawerOut), initialScale = 0.965f) +
+                        fadeIn(tween(220, easing = OnduneEasing.ExpoOut))
                 },
                 popExitTransition = {
-                    slideOutHorizontally(tween(240)) { it / 4 } + fadeOut(tween(180))
+                    slideOutHorizontally(tween(280, easing = OnduneEasing.ExpoOut)) { (it * 0.28f).toInt() } +
+                        scaleOut(tween(280, easing = OnduneEasing.ExpoOut), targetScale = 0.965f) +
+                        fadeOut(tween(180))
                 },
             ) {
                 composable("main_tabs") {
@@ -343,6 +358,17 @@ fun OnduneApp(
                         beyondViewportPageCount = 1,
                         modifier = Modifier.fillMaxSize(),
                     ) { page ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val pageOffset = ((mainPagerState.currentPage - page) + mainPagerState.currentPageOffsetFraction).absoluteValue
+                                    val s = 1f - (pageOffset.coerceIn(0f, 1f) * 0.04f)
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = 1f - (pageOffset.coerceIn(0f, 1f) * 0.16f)
+                                },
+                        ) {
                         if (page == 0) {
                             HomeScreen(
                                 viewModel = homeVm,
@@ -390,6 +416,7 @@ fun OnduneApp(
                                 onOpenAccount = { navController.navigate("account") },
                                 onOpenSettings = { navController.navigate("settings") },
                             )
+                        }
                         }
                     }
                 }
@@ -559,34 +586,22 @@ fun OnduneApp(
                 }
             }
 
-            // Symmetric 3-Part Liquid-Glass Bottom Dock: [首页] — [居中 MiniPlayer] — [我的]
+            // Clean 2-Tier Floating Architecture: Full-width MiniPlayer above sleek pill Nav Bar (zero overlap!)
             AnimatedVisibility(
                 visible = showDock,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
+                enter = slideInVertically(tween(300, easing = OnduneEasing.ExpoOut)) { it / 2 } + fadeIn(tween(200)),
+                exit = slideOutVertically(tween(220, easing = OnduneEasing.ExpoOut)) { it / 2 } + fadeOut(tween(160)),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (isMainTab) {
-                        SymmetricDockNavOrb(
-                            icon = MainTab.HOME.icon,
-                            label = MainTab.HOME.label,
-                            selected = mainPagerState.currentPage == 0,
-                            hazeState = hazeState,
-                            onClick = {
-                                navScope.launch { mainPagerState.animateScrollToPage(0) }
-                            },
-                        )
-                    }
-
                     if (hasMiniPlayer) {
                         FloatingMiniPlayer(
                             playback = playback,
@@ -603,24 +618,21 @@ fun OnduneApp(
                             onOpenQuality = { showQualitySheet = true },
                             onOpenCdShelf = { openCdShelf() },
                             onCoverBoundsChanged = { miniCoverBounds = it },
-                            modifier = Modifier.weight(1f),
-                        )
-                    } else if (isMainTab) {
-                        IdleMiniCapsule(
-                            hazeState = hazeState,
-                            onClick = { navController.navigate("search") },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
 
                     if (isMainTab) {
-                        SymmetricDockNavOrb(
-                            icon = MainTab.LIBRARY.icon,
-                            label = MainTab.LIBRARY.label,
-                            selected = mainPagerState.currentPage == 1,
+                        FloatingPillNavBar(
+                            selectedIndex = mainPagerState.currentPage,
                             hazeState = hazeState,
-                            onClick = {
-                                navScope.launch { mainPagerState.animateScrollToPage(1) }
+                            onSelect = { idx ->
+                                navScope.launch {
+                                    mainPagerState.animateScrollToPage(
+                                        page = idx,
+                                        animationSpec = OnduneSprings.TabSlide,
+                                    )
+                                }
                             },
                         )
                     }
@@ -853,92 +865,89 @@ fun OnduneApp(
 }
 
 @Composable
-private fun IdleMiniCapsule(
+private fun FloatingPillNavBar(
+    selectedIndex: Int,
     hazeState: HazeState,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val palette = OnduneColors.current
-    LiquidGlassSurface(
-        shape = RoundedCornerShape(24.dp),
-        hazeState = hazeState,
-        blurRadius = 16.dp,
-        borderWidth = 0.75.dp,
-        modifier = modifier
-            .height(60.dp)
-            .applePressable(pressedScale = 0.97f, onClick = onClick),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = palette.accent, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(9.dp))
-            Text(
-                text = "轻点搜索想听的歌",
-                style = MaterialTheme.typography.titleSmall,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SymmetricDockNavOrb(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    hazeState: HazeState,
-    onClick: () -> Unit,
+    onSelect: (Int) -> Unit,
 ) {
     val palette = OnduneColors.current
     val haptic = LocalHapticFeedback.current
-    val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.12f else 0.96f,
-        animationSpec = spring(dampingRatio = 0.50f, stiffness = 520f),
-        label = "orbScale",
-    )
-    val iconTint by animateColorAsState(
-        targetValue = if (selected) palette.accent else palette.textSecondary,
-        animationSpec = tween(200),
-        label = "orbTint",
+    val pillShape = RoundedCornerShape(999.dp)
+    val itemWidth = 104.dp
+    val indicatorOffset by animateDpAsState(
+        targetValue = if (selectedIndex == 0) 0.dp else itemWidth,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+        label = "navPillOffset",
     )
 
     LiquidGlassSurface(
-        shape = CircleShape,
+        shape = pillShape,
         hazeState = hazeState,
-        accentTint = if (selected) palette.accent else null,
-        blurRadius = 16.dp,
-        borderWidth = if (selected) 1.0.dp else 0.75.dp,
+        blurRadius = 22.dp,
+        borderWidth = 0.7.dp,
         modifier = Modifier
-            .size(60.dp)
-            .applePressable(pressedScale = 0.86f) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            },
-        contentAlignment = Alignment.Center,
+            .height(50.dp)
+            .shadow(
+                elevation = 12.dp,
+                shape = pillShape,
+                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.12f),
+                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.14f),
+            ),
     ) {
-        Box(
-            modifier = Modifier
-                .size(46.dp)
-                .clip(CircleShape)
-                .background(if (selected) palette.glassPillActive else Color.Transparent),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = iconTint,
+        Box(modifier = Modifier.padding(4.dp)) {
+            // Sliding tactile active capsule
+            Box(
                 modifier = Modifier
-                    .size(24.dp)
-                    .graphicsLayer {
-                        scaleX = iconScale
-                        scaleY = iconScale
-                    },
+                    .offset(x = indicatorOffset)
+                    .width(itemWidth)
+                    .height(42.dp)
+                    .clip(pillShape)
+                    .background(
+                        if (palette.isDark) Color.White.copy(alpha = 0.14f)
+                        else Color(0xFF121318),
+                    ),
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MainTab.entries.forEachIndexed { idx, tab ->
+                    val active = selectedIndex == idx
+                    val tint by animateColorAsState(
+                        targetValue = when {
+                            active && palette.isDark -> Color.White
+                            active -> Color.White
+                            else -> palette.textSecondary
+                        },
+                        animationSpec = tween(180),
+                        label = "navTabTint$idx",
+                    )
+                    Row(
+                        modifier = Modifier
+                            .width(itemWidth)
+                            .height(42.dp)
+                            .clip(pillShape)
+                            .applePressable(pressedScale = 0.94f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(idx)
+                            },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = tint,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = tint,
+                        )
+                    }
+                }
+            }
         }
     }
 }

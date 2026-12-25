@@ -225,8 +225,10 @@ fun Modifier.liquidLensRefract(
 }
 
 /**
- * Vibrant, luminous ambient mesh behind the entire app so every transparent Liquid Glass
- * pane visibly refracts live color and depth behind it.
+ * Clean Architectural Backdrop with subtle top atmospheric halo:
+ * - Zero per-frame recompositions (no 120Hz drift loop, no full-screen 74dp blur image!).
+ * - Keeps Light mode crisp warm stone (#F6F5F2) and Dark mode deep obsidian (#090A0F)
+ *   so cards, typography, and album art pop with gallery-grade clarity.
  */
 @Composable
 fun AppAmbientMeshBackdrop(
@@ -237,137 +239,52 @@ fun AppAmbientMeshBackdrop(
     audioEnergy: Float = 0f,
 ) {
     val palette = OnduneColors.current
-    val c1 by animateColorAsState(atmosphere.primary, tween(950), label = "appAmb1")
-    val c2 by animateColorAsState(atmosphere.accent, tween(950), label = "appAmb2")
-    val c3 by animateColorAsState(atmosphere.tertiary, tween(950), label = "appAmb3")
-    val c4 by animateColorAsState(atmosphere.secondary, tween(950), label = "appAmb4")
+    val c1State = animateColorAsState(atmosphere.primary, tween(850), label = "appAmb1")
+    val c2State = animateColorAsState(atmosphere.accent, tween(850), label = "appAmb2")
+    val baseBg = palette.background
+    val isDark = palette.isDark
 
-    // Gently drifting orbital mesh phase when music is playing so the backdrop feels truly alive
-    var driftPhase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) return@LaunchedEffect
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { now ->
-                if (lastNanos != 0L) {
-                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
-                    driftPhase += dt * 0.22f
-                }
-                lastNanos = now
-            }
-        }
-    }
-
-    val baseBg = if (palette.isDark) Color(0xFF07090F) else Color(0xFFF2F4F9)
-    Box(modifier = modifier.fillMaxSize().background(baseBg)) {
-        // Layer 1: Smoothly crossfading, ultra-blurred live album cover atmospheric wash
-        if (!coverUrl.isNullOrBlank()) {
-            Crossfade(
-                targetState = coverUrl,
-                animationSpec = tween(900),
-                label = "ambientCoverWash",
-                modifier = Modifier.fillMaxSize(),
-            ) { url ->
-                AsyncImage(
-                    model = url,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val s = 1.24f + audioEnergy.coerceIn(0f, 1f) * 0.05f
-                            scaleX = s
-                            scaleY = s
-                        }
-                        .blur(radius = 74.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                        .alpha(if (palette.isDark) 0.42f else 0.24f),
-                )
-            }
-        }
-
-        // Layer 2: Drifting album-extracted aurora color mesh reacting subtly to music energy
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val energyBoost = audioEnergy.coerceIn(0f, 1f) * 0.14f
-            val alphaTop = (if (palette.isDark) 0.64f else 0.42f) + energyBoost
-            val alphaMid = (if (palette.isDark) 0.48f else 0.32f) + energyBoost * 0.7f
-            val alphaBot = (if (palette.isDark) 0.54f else 0.36f) + energyBoost * 0.6f
-            val alphaOrb = (if (palette.isDark) 0.40f else 0.28f) + energyBoost * 0.5f
-
-            val dx1 = 0.08f * sin(driftPhase)
-            val dy1 = 0.06f * cos(driftPhase * 0.8f)
-            val dx2 = 0.07f * cos(driftPhase * 0.9f)
-            val dy2 = 0.08f * sin(driftPhase * 0.7f)
-
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(c1.copy(alpha = alphaTop.coerceAtMost(0.85f)), Color.Transparent),
-                    center = Offset(size.width * (0.14f + dx1), size.height * (0.08f + dy1)),
-                    radius = size.maxDimension * 0.68f,
-                )
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(c2.copy(alpha = alphaMid.coerceAtMost(0.75f)), Color.Transparent),
-                    center = Offset(size.width * (0.88f + dx2), size.height * (0.26f + dy2)),
-                    radius = size.maxDimension * 0.62f,
-                )
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(c3.copy(alpha = alphaBot.coerceAtMost(0.75f)), Color.Transparent),
-                    center = Offset(size.width * (0.20f - dx2), size.height * (0.68f - dy1)),
-                    radius = size.maxDimension * 0.66f,
-                )
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(c4.copy(alpha = alphaOrb.coerceAtMost(0.68f)), Color.Transparent),
-                    center = Offset(size.width * (0.84f - dx1), size.height * (0.90f - dy2)),
-                    radius = size.maxDimension * 0.58f,
-                )
-            )
-        }
-
-        // Layer 3: Refined readability scrim so typography & glass borders stay razor-crisp
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        if (palette.isDark) {
-                            listOf(
-                                Color(0x38080A12),
-                                Color(0x52080A12),
-                                Color(0x7806080E),
-                            )
-                        } else {
-                            listOf(
-                                Color(0x66F5F7FC),
-                                Color(0x88F4F6FB),
-                                Color(0xA8F2F4F9),
-                            )
-                        }
-                    )
-                )
+    Canvas(modifier = modifier.fillMaxSize().background(baseBg)) {
+        val c1 = c1State.value
+        val c2 = c2State.value
+        // Restrained top header atmospheric glow only — never stains the page body!
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    c1.copy(alpha = if (isDark) 0.16f else 0.085f),
+                    Color.Transparent,
+                ),
+                center = Offset(size.width * 0.22f, size.height * 0.05f),
+                radius = size.maxDimension * 0.50f,
+            ),
+        )
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    c2.copy(alpha = if (isDark) 0.12f else 0.06f),
+                    Color.Transparent,
+                ),
+                center = Offset(size.width * 0.85f, size.height * 0.10f),
+                radius = size.maxDimension * 0.44f,
+            ),
         )
     }
 }
 
 /**
- * True Crystal-Transparent iOS 26 Liquid Glass Surface:
- * - Ultra-clear glass tint (0.06f–0.12f, never milky opaque white!)
- * - Crisp optical Haze backdrop blur (16dp) so scrolling covers & colors visibly shimmer behind glass
- * - Subtle AGSL Fresnel crystal prism rim sheen + razor-thin specular hairline border
+ * High-craft Architectural Frosted Glass Surface:
+ * - High legibility tint so text and icons NEVER collide with scrolling content underneath
+ * - Crisp optical Haze backdrop blur + subtle Fresnel edge rim on Android 13+
  */
 @Composable
 fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: Shape = RoundedCornerShape(22.dp),
     hazeState: HazeState? = LocalAppHazeState.current,
     darkGlass: Boolean = false,
     accentTint: Color? = null,
-    blurRadius: Dp = 16.dp,
-    borderWidth: Dp = 0.75.dp,
+    blurRadius: Dp = 18.dp,
+    borderWidth: Dp = 0.7.dp,
     pressProgress: Float = 0f,
     cornerRadiusHint: Dp = 20.dp,
     enableLensRefract: Boolean = false,
@@ -379,26 +296,25 @@ fun LiquidGlassSurface(
     val density = LocalDensity.current
     val radiusPx = with(density) { cornerRadiusHint.toPx() }
 
-    // Ultra-transparent crystal tint: lets real backdrop & scrolling content clearly shine through!
+    // High-clarity architectural frost: crisp contrast over scrolling lists with genuine glass sheen
     val crystalTint = when {
-        darkGlass -> Color.White.copy(alpha = 0.06f)
-        useDark -> Color(0xFF141826).copy(alpha = 0.16f)
-        else -> Color.White.copy(alpha = 0.14f)
+        darkGlass -> Color(0xD912141E)
+        useDark -> Color(0xCC151822)
+        else -> Color(0xEBFFFFFF)
     }
 
     val specularBorder = Brush.linearGradient(
         colors = if (useDark) {
             listOf(
-                Color.White.copy(alpha = if (darkGlass) 0.46f else 0.34f),
-                Color.White.copy(alpha = 0.06f),
-                Color.White.copy(alpha = if (darkGlass) 0.24f else 0.16f),
+                Color.White.copy(alpha = if (darkGlass) 0.28f else 0.20f),
+                Color.White.copy(alpha = 0.05f),
+                Color.White.copy(alpha = 0.12f),
             )
         } else {
             listOf(
-                Color.White.copy(alpha = 0.90f),
-                Color.White.copy(alpha = 0.22f),
-                Color.Black.copy(alpha = 0.06f),
-                Color.White.copy(alpha = 0.72f),
+                Color.White.copy(alpha = 0.95f),
+                Color(0x16121318),
+                Color(0x12121318),
             )
         }
     )
@@ -408,11 +324,11 @@ fun LiquidGlassSurface(
         tints = buildList {
             add(HazeTint(color = crystalTint))
             if (accentTint != null) {
-                add(HazeTint(color = accentTint.copy(alpha = if (useDark) 0.16f else 0.12f)))
+                add(HazeTint(color = accentTint.copy(alpha = if (useDark) 0.08f else 0.04f)))
             }
         },
         blurRadius = blurRadius,
-        noiseFactor = 0.025f,
+        noiseFactor = 0.015f,
     )
 
     val crystalShader = remember {

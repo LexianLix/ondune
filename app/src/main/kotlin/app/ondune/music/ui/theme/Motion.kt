@@ -1,5 +1,6 @@
 package app.ondune.music.ui.theme
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -20,26 +21,39 @@ import app.ondune.music.core.model.OnduneException
 import app.ondune.music.core.model.Song
 import java.util.Locale
 
+object OnduneEasing {
+    /** Signature Apple / Emil Kowalski strong ease-out: instant start, silky settle */
+    val ExpoOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    /** Fluid iOS sheet & navigation push curve */
+    val DrawerOut = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+    /** Emphasized symmetric glide for on-screen morphs */
+    val EmphasizedInOut = CubicBezierEasing(0.76f, 0f, 0.24f, 1f)
+}
+
 object OnduneSprings {
     val SheetExpand = spring<Float>(
-        dampingRatio = 0.84f,
-        stiffness = 340f,
+        dampingRatio = 0.86f,
+        stiffness = 390f,
     )
     val CoverLift = spring<Float>(
-        dampingRatio = 0.72f,
-        stiffness = 280f,
+        dampingRatio = 0.76f,
+        stiffness = 340f,
     )
     val Snappy = spring<Float>(
-        dampingRatio = 0.78f,
-        stiffness = 520f,
+        dampingRatio = 0.82f,
+        stiffness = 620f,
+    )
+    val TabSlide = spring<Float>(
+        dampingRatio = 0.80f,
+        stiffness = 500f,
     )
     val Bouncy = spring<Float>(
-        dampingRatio = Spring.DampingRatioMediumBouncy,
-        stiffness = 460f,
+        dampingRatio = 0.68f,
+        stiffness = 480f,
     )
     val Gentle = spring<Float>(
-        dampingRatio = 0.9f,
-        stiffness = 200f,
+        dampingRatio = 0.90f,
+        stiffness = 240f,
     )
 }
 

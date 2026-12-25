@@ -119,6 +119,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -2095,12 +2096,27 @@ fun SettingsScreen(
                                 .padding(10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        when (style) {
+                                            AppIconStyle.AURORA -> Brush.linearGradient(listOf(Color(0xFFE5384F), Color(0xFF5A1634)))
+                                            AppIconStyle.OBSIDIAN -> Brush.linearGradient(listOf(Color(0xFF1A1C24), Color(0xFF0A0B0F)))
+                                            AppIconStyle.OPAL -> Brush.linearGradient(listOf(Color(0xFFF6F5F2), Color(0xFFE5E3DC)))
+                                        }
+                                    ),
+                            ) {
                                 Image(
                                     painter = painterResource(resId),
                                     contentDescription = style.label,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(if (style == AppIconStyle.AURORA) 4.dp else 0.dp)
+                                        .clip(RoundedCornerShape(if (style == AppIconStyle.AURORA) 11.dp else 14.dp)),
                                 )
                                 if (selected) {
                                     Icon(
@@ -2164,6 +2180,7 @@ private fun SettingsGroupContainer(
     content: @Composable () -> Unit,
 ) {
     val palette = OnduneColors.current
+    val groupShape = RoundedCornerShape(18.dp)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = header,
@@ -2171,9 +2188,12 @@ private fun SettingsGroupContainer(
             color = palette.textSecondary,
             modifier = Modifier.padding(start = 6.dp),
         )
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(24.dp),
-            modifier = Modifier.fillMaxWidth(),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(groupShape)
+                .background(palette.surface)
+                .border(0.6.dp, palette.divider, groupShape),
         ) {
             Column(
                 modifier = Modifier
@@ -2199,14 +2219,15 @@ private fun SettingsRowHeader(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Unified monochrome architectural hardware icon well (eliminates 8-color rainbow clutter!)
         Box(
             modifier = Modifier
                 .size(34.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(iconBg.copy(alpha = if (palette.isDark) 0.24f else 0.16f)),
+                .background(palette.surfaceElevated),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = iconBg, modifier = Modifier.size(19.dp))
+            Icon(icon, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {

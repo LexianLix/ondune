@@ -18,7 +18,7 @@ import javax.inject.Singleton
 @Serializable
 data class OnduneBackupBundle(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
-    val appVersion: String = "1.1.0",
+    val appVersion: String = "1.2.0",
     val exportedAtMs: Long = System.currentTimeMillis(),
     val localPlaylists: List<LocalPlaylist> = emptyList(),
     val podcastFeeds: List<PodcastFeed> = emptyList(),

@@ -266,15 +266,15 @@ fun LibraryScreen(
                     .height(210.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Left Tall "我喜欢" Hero Card
-                val heroShape = RoundedCornerShape(topStart = 28.dp, topEnd = 20.dp, bottomStart = 22.dp, bottomEnd = 30.dp)
+                // Left Tall "我喜欢" Hero Card (crisp uniform 20dp architectural radius)
+                val heroShape = RoundedCornerShape(20.dp)
                 Box(
                     modifier = Modifier
-                        .weight(1.18f)
+                        .weight(1.16f)
                         .fillMaxSize()
-                        .shadow(16.dp, heroShape, ambientColor = Color.Black.copy(alpha = 0.25f))
+                        .shadow(12.dp, heroShape, ambientColor = Color.Black.copy(alpha = 0.20f))
                         .clip(heroShape)
-                        .background(Color(0xFF171A24))
+                        .background(Color(0xFF14161D))
                         .applePressable(pressedScale = 0.96f) {
                             onOpenCollection(
                                 CollectionKind.LIKED,
@@ -354,21 +354,23 @@ fun LibraryScreen(
                     }
                 }
 
-                // Right Stacked 2 Transparent Liquid Glass Bento Cards
+                // Right Stacked 2 Unified Monochrome Architectural Cards (zero rainbow macaron soup!)
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    val cardShape = RoundedCornerShape(18.dp)
                     // Recent Plays Card
-                    LiquidGlassSurface(
-                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 26.dp, bottomStart = 22.dp, bottomEnd = 18.dp),
-                        accentTint = Color(0xFFFB7185),
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .applePressable(pressedScale = 0.95f) {
+                            .clip(cardShape)
+                            .background(palette.surface)
+                            .border(0.6.dp, palette.divider, cardShape)
+                            .applePressable(pressedScale = 0.96f) {
                                 onOpenCollection(
                                     CollectionKind.RECENT,
                                     "recent",
@@ -388,7 +390,7 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Rounded.History, contentDescription = null, tint = palette.accent, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.History, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(19.dp))
                                 Spacer(Modifier.height(6.dp))
                                 Text("最近播放", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
                                 Text("${recents.size} 首", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
@@ -397,21 +399,22 @@ fun LibraryScreen(
                                 OnduneArtwork(
                                     url = url,
                                     contentDescription = null,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.size(48.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(46.dp),
                                 )
                             }
                         }
                     }
 
                     // Offline Cache Card
-                    LiquidGlassSurface(
-                        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 18.dp, bottomStart = 20.dp, bottomEnd = 26.dp),
-                        accentTint = Color(0xFF38BDF8),
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .applePressable(pressedScale = 0.95f, onClick = onOpenDownloads),
+                            .clip(cardShape)
+                            .background(palette.surface)
+                            .border(0.6.dp, palette.divider, cardShape)
+                            .applePressable(pressedScale = 0.96f, onClick = onOpenDownloads),
                     ) {
                         Row(
                             modifier = Modifier
@@ -420,9 +423,10 @@ fun LibraryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Rounded.DownloadDone, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.DownloadDone, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(19.dp))
                                 Spacer(Modifier.height(6.dp))
                                 Text("离线缓存", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                                Text("本地免流量", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                             }
                         }
                     }
@@ -430,19 +434,21 @@ fun LibraryScreen(
             }
         }
 
-        // Local Lossless Library + Navidrome/OpenSubsonic Private Cloud Bento Row
+        // Local Lossless Library + Navidrome/OpenSubsonic Private Cloud (unified monochrome architecture!)
         item("lib_local_and_cloud") {
+            val tileShape = RoundedCornerShape(18.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(20.dp),
-                    accentTint = Color(0xFF10B981),
+                Box(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(tileShape)
+                        .background(palette.surface)
+                        .border(0.6.dp, palette.divider, tileShape)
                         .applePressable(pressedScale = 0.96f) {
                             val hasPerm = ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
                             if (hasPerm) {
@@ -460,18 +466,26 @@ fun LibraryScreen(
                         },
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(11.dp),
                     ) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(21.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.surfaceElevated),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text("本地无损", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
                             Text(
                                 text = when {
                                     localScanning -> "扫描中…"
                                     localSongs.isNotEmpty() -> "${localSongs.size} 首本机曲目"
-                                    else -> "扫描本机 FLAC / MP3"
+                                    else -> "扫描 FLAC / MP3"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.textSecondary,
@@ -483,11 +497,12 @@ fun LibraryScreen(
                 }
 
                 val subSignedIn = subsonicState as? AuthState.SignedIn
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(20.dp),
-                    accentTint = Color(0xFF8B5CF6),
+                Box(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(tileShape)
+                        .background(palette.surface)
+                        .border(0.6.dp, palette.divider, tileShape)
                         .applePressable(pressedScale = 0.96f) {
                             if (subSignedIn != null) {
                                 onOpenCollection(
@@ -505,11 +520,19 @@ fun LibraryScreen(
                         },
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(11.dp),
                     ) {
-                        Icon(Icons.Rounded.Storage, contentDescription = null, tint = Color(0xFF8B5CF6), modifier = Modifier.size(21.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.surfaceElevated),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Storage, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text("私有云", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
                             Text(
@@ -529,13 +552,15 @@ fun LibraryScreen(
         if (recents.isNotEmpty()) {
             item("lib_listening_stats") {
                 val stats = remember(recents) { computeListeningStats(recents) }
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(22.dp),
-                    accentTint = Color(0xFFF36B24),
+                val statsShape = RoundedCornerShape(18.dp)
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp)
-                        .applePressable(pressedScale = 0.97f) { showListeningReport = true },
+                        .clip(statsShape)
+                        .background(palette.surface)
+                        .border(0.6.dp, palette.divider, statsShape)
+                        .applePressable(pressedScale = 0.98f) { showListeningReport = true },
                 ) {
                     Row(
                         modifier = Modifier
@@ -551,12 +576,12 @@ fun LibraryScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0x28F36B24)),
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.accentSoft),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Rounded.AutoGraph, contentDescription = null, tint = Color(0xFFF36B24), modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.AutoGraph, contentDescription = null, tint = palette.accent, modifier = Modifier.size(19.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -635,19 +660,59 @@ fun LibraryScreen(
                 ) { tab ->
                     val list = if (tab == 0) state.ownPlaylists else state.collectedPlaylists
                     if (list.isEmpty()) {
-                        LiquidGlassSurface(
-                            shape = RoundedCornerShape(22.dp),
+                        val emptyShape = RoundedCornerShape(18.dp)
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp),
-                            contentAlignment = Alignment.Center,
+                                .padding(horizontal = 20.dp)
+                                .clip(emptyShape)
+                                .background(palette.surface)
+                                .border(0.6.dp, palette.divider, emptyShape)
+                                .padding(horizontal = 20.dp, vertical = 22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = if (tab == 0) "点右上角 + 新建或导入歌单" else "暂无收藏歌单",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.textSecondary,
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 26.dp),
+                                text = if (tab == 0) "还没有自建歌单" else "还没有收藏歌单",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.textPrimary,
                             )
+                            if (tab == 0) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(palette.primaryButtonBg)
+                                            .applePressable(pressedScale = 0.95f) { showCreateDialog = true }
+                                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                                    ) {
+                                        Text(
+                                            text = "新建歌单",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = palette.primaryButtonFg,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(palette.surfaceElevated)
+                                            .applePressable(pressedScale = 0.95f) { showImportDialog = true }
+                                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                                    ) {
+                                        Text(
+                                            text = "导入外链歌单",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = palette.textPrimary,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "在首页发现喜欢的歌单后，点击收藏即可同步到这里",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary,
+                                )
+                            }
                         }
                     } else {
                         PlaylistTwoColumnGrid(

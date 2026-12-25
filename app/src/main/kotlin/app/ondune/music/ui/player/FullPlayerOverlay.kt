@@ -14,7 +14,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import app.ondune.music.ui.theme.OnduneEasing
+import kotlin.math.absoluteValue
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -220,15 +224,15 @@ fun FullPlayerOverlay(
     AnimatedVisibility(
         visible = visible && playback.song != null,
         enter = scaleIn(
-            initialScale = 0.16f,
+            initialScale = 0.24f,
             transformOrigin = heroOrigin,
-            animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
-        ) + fadeIn(tween(180)),
+            animationSpec = tween(330, easing = OnduneEasing.DrawerOut),
+        ) + fadeIn(tween(200, easing = OnduneEasing.ExpoOut)),
         exit = scaleOut(
-            targetScale = 0.16f,
+            targetScale = 0.24f,
             transformOrigin = heroOrigin,
-            animationSpec = spring(dampingRatio = 0.90f, stiffness = 430f),
-        ) + fadeOut(tween(170)),
+            animationSpec = tween(260, easing = OnduneEasing.ExpoOut),
+        ) + fadeOut(tween(180)),
     ) {
         val song = playback.song ?: return@AnimatedVisibility
         BackHandler(enabled = visible, onBack = onDismiss)
@@ -379,12 +383,23 @@ fun FullPlayerOverlay(
                     }
                 }
 
-                // Swipeable 3-page HorizontalPager: 唱片 ↔ 歌词 ↔ 队列
+                // Swipeable 3-page HorizontalPager: 唱片 ↔ 歌词 ↔ 队列 (with silky GPU depth parallax!)
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 ) { pageIndex ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val off = ((pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                                val s = 1f - off * 0.055f
+                                scaleX = s
+                                scaleY = s
+                                alpha = 1f - off * 0.28f
+                            },
+                    ) {
                     when (FullPlayerPageMode.entries[pageIndex]) {
                         FullPlayerPageMode.TURNTABLE -> {
                             if (isLandscape) {
@@ -571,6 +586,7 @@ fun FullPlayerOverlay(
                             )
                         }
                     }
+                    }
                 }
             }
 
@@ -619,14 +635,15 @@ private fun PortraitVinylStage(
     onOpenCommentsSheet: () -> Unit,
     onOpenMoreSheet: () -> Unit,
 ) {
-    var coverShowcaseMode by remember { mutableStateOf(false) }
+    // 0 = 液态黑胶, 1 = 悬浮封面, 2 = 透明机械卡带 + VU表
+    var stageVisualMode by remember { mutableIntStateOf(0) }
     val islandMessage = when {
         transcriptState.loading -> "正在同步 AI 原文文稿…"
         playback.sleepEpisodesRemaining > 0 -> "睡眠定时 · 播完 ${playback.sleepEpisodesRemaining} 集后停止"
         playback.sleepRemainingMs != null -> "睡眠定时 · 剩余 ${formatDurationMs(playback.sleepRemainingMs ?: 0L)}"
-        playback.activeFallbackSource != null -> "智能换源 · ${playback.activeFallbackSource?.badge}"
         else -> null
     }
+    val effectiveQualityLabel = (playback.actualQuality ?: playback.quality).shortLabel
 
     Column(
         modifier = Modifier
@@ -634,7 +651,7 @@ private fun PortraitVinylStage(
             .padding(top = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // ScreenBench Dynamic Island / AI Thought Pill for live source/AI/sleep feedback
+        // Dynamic Island strictly for active sleep timer / AI transcript (no duplicate fallback badge!)
         DynamicStatusIsland(
             text = islandMessage,
             accentColor = atmosphere.accent,
@@ -644,23 +661,29 @@ private fun PortraitVinylStage(
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
         )
 
-        Spacer(Modifier.weight(0.32f))
+        Spacer(Modifier.weight(0.28f))
 
-        // Dual Visual Mode Stage: Liquid Vinyl Turntable <-> Apple Physical Floating Album Cover
-        Box(
+        // 3-Mode Collector Visual Stage: Liquid Vinyl <-> Floating Cover <-> Transparent Cassette + Analog VU
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             AnimatedContent(
-                targetState = coverShowcaseMode,
+                targetState = stageVisualMode,
                 transitionSpec = {
-                    (fadeIn(tween(300)) + scaleIn(spring(dampingRatio = 0.72f, stiffness = 360f), initialScale = 0.90f)) togetherWith
-                        (fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.92f))
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(300, easing = OnduneEasing.DrawerOut)) { (it * 0.14f * dir).toInt() } +
+                        scaleIn(tween(300, easing = OnduneEasing.ExpoOut), initialScale = 0.92f) +
+                        fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(220, easing = OnduneEasing.ExpoOut)) { (-it * 0.10f * dir).toInt() } +
+                            scaleOut(tween(220), targetScale = 0.94f) +
+                            fadeOut(tween(160)))
                 },
-                label = "dualPlayerStageMorph",
-            ) { showcaseCover ->
-                if (showcaseCover) {
-                    AppleFloatingCoverStage(
+                label = "triModePlayerStageMorph",
+            ) { mode ->
+                when (mode) {
+                    1 -> AppleFloatingCoverStage(
                         song = song,
                         atmosphere = atmosphere,
                         isPlaying = playback.isPlaying,
@@ -668,8 +691,17 @@ private fun PortraitVinylStage(
                         audioReactiveMultiplier = audioReactiveMultiplier,
                         onTogglePlayPause = onTogglePlayPause,
                     )
-                } else {
-                    LiquidVinylTurntableStage(
+                    2 -> TransparentCassetteDeckStage(
+                        song = song,
+                        atmosphere = atmosphere,
+                        isPlaying = playback.isPlaying,
+                        qualityLabel = effectiveQualityLabel,
+                        positionMsFlow = positionMsFlow,
+                        durationMs = playback.durationMs,
+                        audioEnergyProvider = audioEnergyProvider,
+                        onTogglePlayPause = onTogglePlayPause,
+                    )
+                    else -> LiquidVinylTurntableStage(
                         song = song,
                         atmosphere = atmosphere,
                         isPlaying = playback.isPlaying,
@@ -681,39 +713,41 @@ private fun PortraitVinylStage(
                 }
             }
 
-            // Minimal dual-mode visual pill toggle (黑胶 ↔ 封面)
-            Box(
+            // Centered 3-Mode Precision Segmented Pill (黑胶 · 封面 · 磁带) — never floating awkwardly!
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 22.dp, bottom = 4.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color.Black.copy(alpha = 0.34f))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(999.dp))
-                    .applePressable(pressedScale = 0.92f) { coverShowcaseMode = !coverShowcaseMode }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .background(Color.Black.copy(alpha = 0.30f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = if (coverShowcaseMode) Icons.Rounded.Album else Icons.Rounded.Image,
-                        contentDescription = "切换视觉形态",
-                        tint = Color.White.copy(alpha = 0.88f),
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = if (coverShowcaseMode) "黑胶" else "封面",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
-                        color = Color.White.copy(alpha = 0.88f),
-                    )
+                listOf("黑胶", "封面", "磁带").forEachIndexed { idx, label ->
+                    val selected = stageVisualMode == idx
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                            .applePressable(pressedScale = 0.92f) { stageVisualMode = idx }
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = if (selected) Color.White else Color.White.copy(alpha = 0.56f),
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.weight(0.42f))
+        Spacer(Modifier.weight(0.36f))
 
-        // Orderly Metadata Row: Title/Artist left + Animated Like Heart right
+        // Orderly Metadata Row: Title/Artist + Quality & Source badges left, Animated Like Heart right
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -731,31 +765,47 @@ private fun PortraitVinylStage(
                     maxLines = 1,
                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                 )
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(4.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     Text(
                         text = song.artistLine,
                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White.copy(alpha = 0.64f),
+                        color = Color.White.copy(alpha = 0.68f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .applePressable(pressedScale = 0.97f, onClick = onNavigateArtist),
                     )
+                    // Clickable Real Quality Badge
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                            .applePressable(pressedScale = 0.92f, onClick = onOpenQualitySheet)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = effectiveQualityLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                            color = Color.White.copy(alpha = 0.90f),
+                            maxLines = 1,
+                        )
+                    }
                     playback.activeFallbackSource?.let { fb ->
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.14f))
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0x2893E6C4))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                         ) {
                             Text(
-                                text = "智能换源 · ${fb.badge}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                text = "换源 · ${fb.badge}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
                                 color = Color(0xFF93E6C4),
                                 maxLines = 1,
                             )

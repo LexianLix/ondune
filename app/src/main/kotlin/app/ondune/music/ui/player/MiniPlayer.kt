@@ -40,6 +40,8 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.ui.draw.shadow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -122,12 +124,12 @@ fun FloatingMiniPlayer(
     var showFluidMenu by remember { mutableStateOf(false) }
     val thresholdPx = with(density) { 48.dp.toPx() }
     val peakPx = with(density) { 38.dp.toPx() }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(18.dp)
 
     val liveSubtitle = when {
-        playback.sleepEpisodesRemaining > 0 -> "☾ 播完 ${playback.sleepEpisodesRemaining} 集停止 · ${song.artistLine}"
-        playback.sleepRemainingMs != null -> "☾ ${formatDurationMs(playback.sleepRemainingMs ?: 0L)} · ${song.artistLine}"
-        playback.activeFallbackSource != null -> "✦ ${playback.activeFallbackSource?.badge} · ${song.artistLine}"
+        playback.sleepEpisodesRemaining > 0 -> "定时 · 播完 ${playback.sleepEpisodesRemaining} 集 · ${song.artistLine}"
+        playback.sleepRemainingMs != null -> "定时 · ${formatDurationMs(playback.sleepRemainingMs ?: 0L)} · ${song.artistLine}"
+        playback.activeFallbackSource != null -> "${playback.activeFallbackSource?.badge} · ${song.artistLine}"
         else -> song.artistLine
     }
 
@@ -135,12 +137,17 @@ fun FloatingMiniPlayer(
         LiquidGlassSurface(
             shape = shape,
             hazeState = hazeState,
-            accentTint = atmosphere.primary,
-            blurRadius = 16.dp,
-            borderWidth = 0.8.dp,
+            blurRadius = 20.dp,
+            borderWidth = 0.7.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
+                .height(62.dp)
+                .shadow(
+                    elevation = 14.dp,
+                    shape = shape,
+                    ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.14f),
+                    spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.16f),
+                )
                 .graphicsLayer {
                     val ratio = (swipeOffset.value / peakPx.coerceAtLeast(1f)).coerceIn(-1f, 1f)
                     translationX = swipeOffset.value
@@ -265,7 +272,7 @@ fun FloatingMiniPlayer(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(CircleShape)
                             .applePressable(pressedScale = 0.84f, onClick = onTogglePlayPause),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -278,8 +285,8 @@ fun FloatingMiniPlayer(
                             AnimatedContent(
                                 targetState = playback.isPlaying,
                                 transitionSpec = {
-                                    (fadeIn(tween(140)) + scaleIn(initialScale = 0.72f)) togetherWith
-                                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.72f))
+                                    (fadeIn(tween(150)) + scaleIn(initialScale = 0.78f)) togetherWith
+                                        (fadeOut(tween(110)) + scaleOut(targetScale = 0.78f))
                                 },
                                 label = "miniPlayIcon",
                             ) { playing ->
@@ -291,6 +298,20 @@ fun FloatingMiniPlayer(
                                 )
                             }
                         }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .applePressable(pressedScale = 0.84f, onClick = onSkipNext),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "下一首",
+                            tint = palette.textPrimary.copy(alpha = 0.86f),
+                            modifier = Modifier.size(24.dp),
+                        )
                     }
                 }
                 MiniPlayerProgressBar(
